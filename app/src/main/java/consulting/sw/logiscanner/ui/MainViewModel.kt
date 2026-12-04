@@ -24,7 +24,6 @@ import consulting.sw.logiscanner.net.ScanJobMonitorBox
 import consulting.sw.logiscanner.net.ScanJobMonitorSnapshot
 import consulting.sw.logiscanner.net.ScanJobMonitorTargetKinds
 import consulting.sw.logiscanner.net.ScanResultItem
-import consulting.sw.logiscanner.net.ScannedItemSources
 import consulting.sw.logiscanner.printer.BluetoothPrinterClient
 import consulting.sw.logiscanner.printer.BluetoothPrinterDevice
 import consulting.sw.logiscanner.printer.KgtStickerPrintResult
@@ -156,7 +155,6 @@ internal fun openParcelSelectionState(state: MainState, selection: ParcelSelecti
         lastItemNumbers = emptyList(),
         lastExtData = null,
         lastLookupBox = null,
-        lookupMonitor = state.lookupMonitor.copy(boxPrintTarget = null),
         lastSelectedParcels = emptyList(),
         lastExtId = null,
         lastTajikistanExportSticker = null,
@@ -198,8 +196,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var colorResetJob: Job? = null
     private var monitorJob: Job? = null
     private var monitorDetailJob: Job? = null
-    private var lookupBoxPrintJob: Job? = null
-    private var lookupBoxPrintReference: LookupBoxPrintReference? = null
     private var lookupRefresh: Channel<Unit>? = null
     private var lookupRequest = LookupMonitorRequest()
     private var lookupFocusSequence = 0
@@ -920,7 +916,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         lookupRefresh?.trySend(Unit)
-        loadLookupBoxPrintTarget()
     }
 
     fun openMonitorBox(box: ScanJobMonitorBox) {
@@ -956,7 +951,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         startScanJobMonitor(job.id, nextArea)
-        loadLookupBoxPrintTarget()
     }
 
     fun retryMonitor() {
@@ -1260,9 +1254,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             monitorHighlightedParcelId = highlightedParcelId
                         )
                     }
-                    if (state.value.monitorOverviewArea == ScanJobMonitorAreas.LOOKUP) {
-                        lookupBoxPrintReference?.let { resolveLookupBoxPrint(snapshot, it) }
-                    }
                 }
             } catch (ex: Exception) {
                 if (ex is CancellationException) {
@@ -1279,7 +1270,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        loadLookupBoxPrintTarget()
     }
 
     private suspend fun stopScanJobMonitor() {
@@ -1410,7 +1400,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanSessionVersion += 1
         scanInput.reset()
         selectionOptions = null
-        clearLookupBoxPrint()
         tts?.stop()
         colorResetJob?.cancel()
         _state.update {
@@ -1477,7 +1466,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (sessionVersion != scanSessionVersion) return@launch
                 val selection = result.parcelSelection
                 if (selection != null) {
-                    clearLookupBoxPrint()
                     selectionOptions = options
                     val pending = ParcelSelectionState(code, options.bulkyItemsMode, selection)
                     _state.update { openParcelSelectionState(it, pending) }
@@ -1493,7 +1481,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (ex: Exception) {
                 if (sessionVersion != scanSessionVersion) return@launch
                 Log.e(javaClass.simpleName, "Scan failed", ex)
-                clearLookupBoxPrint()
                 
                 // Check if it's a 400 Bad Request - job selection is no longer valid
                 if (ex is HttpException && ex.code() == 400) {
@@ -1511,7 +1498,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastItemNumbers = emptyList(),
                             lastExtData = null,
                             lastLookupBox = null,
-                            lookupMonitor = it.lookupMonitor.copy(boxPrintTarget = null),
                             lastSelectedParcels = emptyList(),
                             lastExtId = null,
                             lastTajikistanExportSticker = null,
@@ -1532,7 +1518,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastItemNumbers = emptyList(),
                             lastExtData = null,
                             lastLookupBox = null,
-                            lookupMonitor = it.lookupMonitor.copy(boxPrintTarget = null),
                             lastSelectedParcels = emptyList(),
                             lastExtId = null,
                             lastScanTime = OffsetDateTime.now().toString(),
@@ -1616,12 +1601,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val stickerDataError = if (tajikistanAutoPrintAction == TajikistanExportStickerAutoPrintAction.MISSING_DATA) {
             tajikistanStickerDataError(getApplication<Application>(), requireNotNull(tajikistanValidation).issues)
         } else null
-        clearLookupBoxPrint()
-        if (job.supportsLookupMonitor() && result.scanSource == ScannedItemSources.BOX_STICKER && result.boxCount == 1) {
-            val boxId = result.followTarget.boxId?.takeIf { it > 0 }
-            val number = result.itemNumbers.singleOrNull()
-            if (boxId != null && number != null) lookupBoxPrintReference = LookupBoxPrintReference(boxId, number)
-        }
         _state.update {
             it.copy(
                 lastCode = code,
@@ -1631,7 +1610,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastItemNumbers = result.itemNumbers,
                 lastExtData = result.extData,
                 lastLookupBox = result.lookupBoxResult(),
-                lookupMonitor = it.lookupMonitor.copy(boxPrintTarget = null),
                 lastSelectedParcels = emptyList(),
                 lastExtId = result.extId,
                 lastTajikistanExportSticker = if (stickerDataError != null) {
@@ -1650,7 +1628,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!selectionResult || state.value.monitorSelectedScope.area != ScanJobMonitorAreas.LOOKUP) {
             followLocalScanResult(result, !job.supportsLookupMonitor() || navigationVersion == monitorNavigationVersion)
         }
-        loadLookupBoxPrintTarget()
 
         val kgt = kgtStickerCode(result.extId).takeIf {
             shouldAutoPrintKgtSticker(autoPrintEnabled, job, bulkyItemsMode, result, printerSelected)
@@ -1946,50 +1923,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lookupRequest = LookupMonitorRequest(lookupRequest.page, followParcelId)
         }
         lookupRefresh?.trySend(Unit)
-    }
-
-    private class LookupBoxPrintReference(val id: Int, val number: String) {
-        var resolved = false
-    }
-
-    private fun clearLookupBoxPrint() {
-        lookupBoxPrintJob?.cancel()
-        lookupBoxPrintReference = null
-    }
-
-    private fun loadLookupBoxPrintTarget() {
-        val current = state.value
-        val reference = lookupBoxPrintReference ?: return
-        val jobId = current.selectedScanJob?.id ?: return
-        if (current.monitorOverviewArea != ScanJobMonitorAreas.LOOKUP ||
-            reference.resolved || lookupBoxPrintJob?.isActive == true
-        ) return
-        if (current.monitorDetailLoading && current.monitorSelectedScope.boxId == reference.id) return
-
-        val detail = current.monitorDetailSnapshot
-        if (detail?.scanJobId == jobId && resolveLookupBoxPrint(detail, reference)) return
-
-        lookupBoxPrintJob = viewModelScope.launch {
-            try {
-                val scope = ScanJobMonitorScope(ScanJobMonitorAreas.BOX, boxId = reference.id)
-                val snapshot = scanJobMonitorRepo.loadSnapshot(jobId, scope)
-                if (lookupBoxPrintReference === reference && !reference.resolved && snapshot.scanJobId == jobId) {
-                    resolveLookupBoxPrint(snapshot, reference)
-                }
-            } catch (ex: CancellationException) {
-                throw ex
-            } catch (ex: Exception) {
-                Log.w(javaClass.simpleName, "Failed to load the scanned box's print target", ex)
-            }
-        }
-    }
-
-    private fun resolveLookupBoxPrint(snapshot: ScanJobMonitorSnapshot, reference: LookupBoxPrintReference): Boolean {
-        val box = snapshot.box?.takeIf { it.boxId == reference.id && it.boxCode == reference.number } ?: return false
-        val target = boxStickerTarget(snapshot, box)
-        reference.resolved = true
-        _state.update { it.copy(lookupMonitor = it.lookupMonitor.copy(boxPrintTarget = target)) }
-        return true
     }
 
     private suspend fun printKgtStickerInternal(code: String) {

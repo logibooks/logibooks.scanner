@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -154,16 +155,20 @@ internal fun ScanJobMonitorPanel(
     val lookupPage = lookupMonitor.snapshot?.lookupPage
     var positionedPage by rememberSaveable(scanJobId) { mutableStateOf(lookupPage?.page) }
     var expandedLookupParcelId by rememberSaveable(scanJobId) { mutableStateOf<Int?>(null) }
+    var positionedFocusSequence by rememberSaveable(scanJobId) { mutableStateOf<Int?>(null) }
     val lookupFocus = lookupMonitor.focus
     LaunchedEffect(lookupVisible, lookupPage?.page, lookupFocus) {
         if (!lookupVisible || lookupPage == null) return@LaunchedEffect
-        val index = if (lookupFocus == null) -1 else lookupPage.items.indexOfFirst {
-            it.parcel.parcelId == lookupFocus.parcelId
+        if (lookupFocus == null) positionedFocusSequence = null
+        val newFocus = lookupFocus?.takeUnless { it.sequence == positionedFocusSequence }
+        val index = if (newFocus == null) -1 else lookupPage.items.indexOfFirst {
+            it.parcel.parcelId == newFocus.parcelId
         }
         when {
-            lookupFocus != null && index >= 0 -> {
-                expandedLookupParcelId = lookupFocus.parcelId
+            newFocus != null && index >= 0 -> {
+                expandedLookupParcelId = null
                 lookupListState.scrollToItem(index)
+                positionedFocusSequence = newFocus.sequence
             }
             positionedPage != lookupPage.page -> {
                 expandedLookupParcelId = null
@@ -329,26 +334,27 @@ internal fun ScanJobMonitorPanel(
             }
 
             PrinterStatusMessages(loading = printerLoading, message = printerMessage, error = printerError)
-            LocalScanResult(
-                lastCode = lastCode,
-                lastParcelCount = lastParcelCount,
-                lastBoxCount = lastBoxCount,
-                lastScanSource = lastScanSource,
-                lastItemNumbers = lastItemNumbers,
-                lastExtData = lastExtData,
-                lastLookupBox = lastLookupBox,
-                lastSelectedParcels = lastSelectedParcels,
-                lastExtId = lastExtId,
-                lastTajikistanExportSticker = lastTajikistanExportSticker,
-                lastScanTime = lastScanTime,
-                printerSelected = printerSelected,
-                printerLoading = printerLoading,
-                onPrintKgtSticker = onPrintKgtSticker,
-                snapshot = overview,
-                detailSnapshot = detailSnapshot,
-                onPrintMonitorSticker = onPrintMonitorSticker,
-                lookupBoxPrintTarget = lookupMonitor.boxPrintTarget
-            )
+            if (!lookupMode) {
+                LocalScanResult(
+                    lastCode = lastCode,
+                    lastParcelCount = lastParcelCount,
+                    lastBoxCount = lastBoxCount,
+                    lastScanSource = lastScanSource,
+                    lastItemNumbers = lastItemNumbers,
+                    lastExtData = lastExtData,
+                    lastLookupBox = lastLookupBox,
+                    lastSelectedParcels = lastSelectedParcels,
+                    lastExtId = lastExtId,
+                    lastTajikistanExportSticker = lastTajikistanExportSticker,
+                    lastScanTime = lastScanTime,
+                    printerSelected = printerSelected,
+                    printerLoading = printerLoading,
+                    onPrintKgtSticker = onPrintKgtSticker,
+                    snapshot = snapshot,
+                    detailSnapshot = detailSnapshot,
+                    onPrintMonitorSticker = onPrintMonitorSticker
+                )
+            }
 
             if (loading && overview == null && selectedScope.area == overviewArea) {
                 LinearProgressIndicator(
@@ -400,7 +406,7 @@ internal fun ScanJobMonitorPanel(
                         snapshot = it,
                         listState = lookupListState,
                         expandedParcelId = expandedLookupParcelId,
-                        highlightedParcelId = lookupFocus?.parcelId,
+                        followFocus = lookupFocus,
                         printerSelected = printerSelected,
                         printerLoading = printerLoading,
                         tajikistanInvoiceJobId = tajikistanInvoiceJobId,
@@ -442,7 +448,7 @@ private fun LookupMonitorParcels(
     snapshot: ScanJobMonitorSnapshot,
     listState: LazyListState,
     expandedParcelId: Int?,
-    highlightedParcelId: Int?,
+    followFocus: LookupMonitorFocus?,
     printerSelected: Boolean,
     printerLoading: Boolean,
     tajikistanInvoiceJobId: Int?,
@@ -477,12 +483,13 @@ private fun LookupMonitorParcels(
         ) {
             itemsIndexed(page.items, key = { index, row -> parcelExpansionKey(row.parcel, index) }) { _, row ->
                 val parcelId = row.parcel.parcelId
+                val focus = followFocus?.takeIf { it.parcelId == parcelId }
                 MonitorParcelRow(
                     parcel = row.parcel,
                     registerType = snapshot.registerType,
                     weightCorrection = weightCorrection,
                     expanded = parcelId != null && parcelId == expandedParcelId,
-                    highlighted = parcelId != null && parcelId == highlightedParcelId,
+                    highlighted = focus != null,
                     printerSelected = printerSelected,
                     printerLoading = printerLoading,
                     onPrintKgtSticker = onPrintKgtSticker,
@@ -493,6 +500,7 @@ private fun LookupMonitorParcels(
                     onPrintOzonSticker = { onPrintMonitorSticker(snapshot.scanJobId, it) },
                     onToggleExpanded = { parcelId?.let(onExpandParcel) },
                     lookupParcel = row,
+                    lookupFocusSequence = focus?.sequence,
                     onOpenLookupBox = onOpenBox
                 )
             }
@@ -960,9 +968,11 @@ internal fun MonitorParcelRow(
     onPrintOzonSticker: (MonitorStickerTarget) -> Unit = {},
     onToggleExpanded: () -> Unit,
     lookupParcel: ScanJobLookupParcel? = null,
+    lookupFocusSequence: Int? = null,
     onOpenLookupBox: (Int) -> Unit = {}
 ) {
-    val positiveStatus = if (lookupParcel == null) parcel.stickerScanned else lookupParcel.found == true
+    val lookupFound = lookupParcel?.found == true
+    val positiveStatus = if (lookupParcel == null) parcel.stickerScanned else lookupFound
     val statusText = when {
         lookupParcel != null && positiveStatus -> stringResource(R.string.monitor_lookup_parcel_found)
         lookupParcel != null -> stringResource(R.string.monitor_waiting)
@@ -982,7 +992,7 @@ internal fun MonitorParcelRow(
     }
 
     val rowShape = RoundedCornerShape(6.dp)
-    val rowBackground = if (highlighted) {
+    val rowBackground = if (highlighted || lookupFound) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceVariant
@@ -993,12 +1003,19 @@ internal fun MonitorParcelRow(
         Modifier
     }
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var revealedLookupFocusSequence by rememberSaveable(parcel.parcelId) { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(highlighted, expanded) {
-        if (highlighted && expanded) {
+    LaunchedEffect(highlighted, expanded, lookupFocusSequence) {
+        val shouldReveal = if (lookupParcel == null) {
+            highlighted && expanded
+        } else {
+            lookupFocusSequence != null && lookupFocusSequence != revealedLookupFocusSequence
+        }
+        if (shouldReveal) {
             delay(250)
             bringIntoViewRequester.bringIntoView()
         }
+        revealedLookupFocusSequence = lookupFocusSequence
     }
 
     Column(
@@ -1144,7 +1161,7 @@ private fun LookupParcelBox(row: ScanJobLookupParcel, onOpenBox: (Int) -> Unit) 
     val scheme = MaterialTheme.colorScheme
     val (background, content) = when (row.lookupBoxStatus()) {
         LookupBoxStatus.WAITING -> scheme.surface to scheme.onSurfaceVariant
-        LookupBoxStatus.PARTIAL -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        LookupBoxStatus.PARTIAL -> Color(0xFFFFF2D6) to Color(0xFF6C4300)
         LookupBoxStatus.COMPLETE -> scheme.primaryContainer to scheme.onPrimaryContainer
     }
     val openBox = if (boxId != null) {
@@ -1503,8 +1520,7 @@ internal fun LocalScanResult(
     onPrintKgtSticker: (String) -> Unit,
     snapshot: ScanJobMonitorSnapshot?,
     detailSnapshot: ScanJobMonitorSnapshot?,
-    onPrintMonitorSticker: (Int, MonitorStickerTarget) -> Unit,
-    lookupBoxPrintTarget: MonitorStickerTarget? = null
+    onPrintMonitorSticker: (Int, MonitorStickerTarget) -> Unit
 ) {
     val display = localScanResultDisplay(
         lastCode = lastCode,
@@ -1518,12 +1534,8 @@ internal fun LocalScanResult(
     ) ?: return
     val displayTime = formatLocalScanResultTime(display.scanTime)
     val displayDate = formatLocalScanResultDate(display.scanTime)
-    val boxTarget = snapshot?.let {
-        if (it.area == ScanJobMonitorAreas.LOOKUP) {
-            lookupBoxPrintTarget.takeIf { display.numberKind == LocalScanResultNumberKind.BOX }
-        } else {
-            localScanResultBox(display, it, detailSnapshot)?.let { box -> boxStickerTarget(it, box) }
-        }
+    val boxTarget = snapshot?.let { monitor ->
+        localScanResultBox(display, monitor, detailSnapshot)?.let { box -> boxStickerTarget(monitor, box) }
     }
     val numberAttribute = display.numberKind?.let { numberKind ->
         val resources = LocalResources.current

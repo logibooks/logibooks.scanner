@@ -19,8 +19,7 @@ internal fun ScanJob.supportsLookupMonitor(): Boolean =
 
 internal data class LookupMonitorState(
     val snapshot: ScanJobMonitorSnapshot? = null,
-    val focus: LookupMonitorFocus? = null,
-    val boxPrintTarget: MonitorStickerTarget? = null
+    val focus: LookupMonitorFocus? = null
 )
 
 internal data class LookupMonitorFocus(val parcelId: Int, val sequence: Int)

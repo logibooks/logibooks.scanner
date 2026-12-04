@@ -27,7 +27,6 @@ import consulting.sw.logiscanner.net.ScanJobMonitorSnapshot
 import consulting.sw.logiscanner.net.ScanRequest
 import consulting.sw.logiscanner.net.ScanResultItem
 import consulting.sw.logiscanner.net.ScannedItemSources
-import consulting.sw.logiscanner.net.StickerTemplates
 import consulting.sw.logiscanner.repo.ScanJobMonitorRepository
 import consulting.sw.logiscanner.repo.ScanRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,7 +110,7 @@ class LookupMonitorFlowTest {
         assertFalse("ClearScanJobMonitor" in core.hubCalls)
     }
 
-    @Test fun localMatchFollowsOffPageAndBoxScanPreservesPrintingWithoutFindingParcels() {
+    @Test fun localMatchFollowsOffPageAndBoxScanKeepsTheLookupList() {
         openLookup()
         compose.runOnIdle {
             vm.startScanning()
@@ -127,13 +126,13 @@ class LookupMonitorFlowTest {
         assertNull(vm.state.value.lookupMonitor.focus)
 
         compose.runOnIdle { vm.onScanned("BOX") }
-        await { vm.state.value.lookupMonitor.boxPrintTarget != null }
+        await { vm.state.value.lastCode == "BOX" && !vm.state.value.isBusy }
         val state = vm.state.value
         assertEquals(ScanJobMonitorAreas.LOOKUP, state.monitorSelectedScope.area)
         assertEquals(listOf("P-50"), state.lastLookupBox?.outstanding?.map { it.parcelNumber })
-        assertEquals(MonitorStickerTarget(7, StickerTemplates.WBR_BOX), state.lookupMonitor.boxPrintTarget)
         assertEquals(1, state.lookupMonitor.snapshot?.lookupFoundCount)
         assertEquals(listOf(51), core.followRequests.toList())
+        assertFalse(ScanJobMonitorAreas.BOX in core.restAreas)
     }
 
     @Test fun manualPageWinsWhenAnEarlierScanCompletesAndStillRefreshesProgress() {
@@ -154,60 +153,6 @@ class LookupMonitorFlowTest {
         assertEquals(1, page()?.page)
         assertNull(vm.state.value.lookupMonitor.focus)
         assertTrue(core.followRequests.isEmpty())
-    }
-
-    @Test fun lookupDrillDownCanPrintAnotherScannedBoxAndReusesAutoFollowDetailRead() {
-        openLookup()
-        compose.runOnIdle {
-            vm.openLookupBox(7)
-            vm.toggleMonitorAutoFollow()
-            vm.startScanning()
-        }
-        await { vm.state.value.monitorDetailSnapshot?.box?.boxId == 7 }
-        compose.runOnIdle { vm.onScanned("BOX-B") }
-        await { vm.state.value.lookupMonitor.boxPrintTarget?.id == 8 }
-        assertEquals(7, vm.state.value.monitorSelectedScope.boxId)
-        assertEquals(listOf(7, 8), core.boxRequests.toList())
-
-        compose.runOnIdle {
-            vm.toggleMonitorAutoFollow()
-            vm.onScanned("BOX-B")
-        }
-        await { vm.state.value.lookupMonitor.boxPrintTarget?.id == 8 && vm.state.value.monitorDetailSnapshot?.box?.boxId == 8 }
-        assertEquals(listOf(7, 8, 8), core.boxRequests.toList())
-    }
-
-    @Test fun nonPrintableLookupBoxSettlesFromTheAutoFollowDetail() {
-        openLookup()
-        core.denySecondBoxPrint = true
-        compose.runOnIdle {
-            vm.openLookupBox(7)
-            vm.startScanning()
-        }
-        await { vm.state.value.monitorDetailSnapshot?.box?.boxId == 7 }
-        compose.runOnIdle { vm.onScanned("BOX-B") }
-        await { vm.state.value.monitorDetailSnapshot?.box?.boxId == 8 }
-        compose.runOnIdle { vm.openMonitorRegister() }
-        await { vm.state.value.monitorSelectedScope.area == ScanJobMonitorAreas.LOOKUP }
-        assertNull(vm.state.value.lookupMonitor.boxPrintTarget)
-        assertEquals(listOf(7, 8), core.boxRequests.toList())
-    }
-
-    @Test fun replacingAnAutoFollowDetailStillResolvesTheLastScannedBox() {
-        openLookup()
-        core.holdFirstReadOfSecondBox = true
-        compose.runOnIdle {
-            vm.openLookupBox(7)
-            vm.startScanning()
-        }
-        await { vm.state.value.monitorDetailSnapshot?.box?.boxId == 7 }
-        compose.runOnIdle { vm.onScanned("BOX-B") }
-        await { core.secondBoxReceived.count == 0L }
-        compose.runOnIdle { vm.openLookupBox(7) }
-        await {
-            vm.state.value.lookupMonitor.boxPrintTarget?.id == 8 && vm.state.value.monitorDetailSnapshot?.box?.boxId == 7
-        }
-        assertEquals(2, core.boxRequests.count { it == 8 })
     }
 
     @Test fun drillDownReturnsToTheDisplayedPageWhenPagingWasInFlight() {
@@ -276,11 +221,10 @@ class LookupMonitorFlowTest {
         private val moshi = Moshi.Builder().build()
         private val connections = ConcurrentHashMap<String, Connection>()
         private val newestConnection = AtomicInteger()
-        private val box = ScanJobMonitorBox(boxId = 7, boxCode = "017", printableTemplates = listOf("WBR_BOX"))
+        private val box = ScanJobMonitorBox(boxId = 7, boxCode = "017")
         val url: String get() = "http://127.0.0.1:${server.address.port}/api/"
         val restAreas = CopyOnWriteArrayList<Int>()
         val followRequests = CopyOnWriteArrayList<Int>()
-        val boxRequests = CopyOnWriteArrayList<Int>()
         val observedAreas = CopyOnWriteArrayList<Int>()
         val hubCalls = CopyOnWriteArrayList<String>()
         val confirmed: MutableSet<Int> = ConcurrentHashMap.newKeySet()
@@ -288,12 +232,8 @@ class LookupMonitorFlowTest {
         val finishMatch = CountDownLatch(1)
         val secondPageReceived = CountDownLatch(1)
         val finishSecondPage = CountDownLatch(1)
-        val secondBoxReceived = CountDownLatch(1)
-        private val finishSecondBox = CountDownLatch(1)
         @Volatile var holdMatch = false
         @Volatile var holdPageTwo = false
-        @Volatile var denySecondBoxPrint = false
-        @Volatile var holdFirstReadOfSecondBox = false
         @Volatile var finishOnObserve = false
         @Volatile private var active = true
 
@@ -305,11 +245,6 @@ class LookupMonitorFlowTest {
                     val area = query.getValue("area").toInt()
                     restAreas += area
                     val boxId = query["boxId"]?.toInt()
-                    if (boxId != null) boxRequests += boxId
-                    if (boxId == 8 && holdFirstReadOfSecondBox && boxRequests.count { it == 8 } == 1) {
-                        secondBoxReceived.countDown()
-                        check(finishSecondBox.await(10, TimeUnit.SECONDS))
-                    }
                     val snapshot = ScanJobMonitorSnapshot(
                         scanJobId = 1,
                         area = area,
@@ -319,14 +254,7 @@ class LookupMonitorFlowTest {
                         totalParcels = 52,
                         lookupFoundCount = confirmed.size,
                         lookupNotFoundCount = 51 - confirmed.size,
-                        box = when (boxId) {
-                            7 -> box
-                            8 -> box.copy(
-                                boxId = 8, boxCode = "018",
-                                printableTemplates = box.printableTemplates.takeUnless { denySecondBoxPrint }.orEmpty()
-                            )
-                            else -> null
-                        }
+                        box = box.takeIf { boxId == it.boxId }
                     )
                     if (area == ScanJobMonitorAreas.LOOKUP) {
                         assertEquals("50", query["pageSize"])
@@ -400,8 +328,6 @@ class LookupMonitorFlowTest {
             }
             "MISS" -> ScanResultItem(0, 1, 0, ScannedItemSources.PARCEL_STICKER, listOf("P-99"), null, "notTarget",
                 followTarget = ScanJobMonitorFollowTarget(parcelId = 99))
-            "BOX-B" -> ScanResultItem(0, 0, 1, ScannedItemSources.BOX_STICKER, listOf("018"), null, "noOutstanding",
-                followTarget = ScanJobMonitorFollowTarget(ScanJobMonitorAreas.BOX, boxId = 8))
             else -> ScanResultItem(0, 0, 1, ScannedItemSources.BOX_STICKER, listOf("017"), null, "inspectBox",
                 lookupCandidates = listOf(LookupScanCandidate(50, "P-50", "017")),
                 followTarget = ScanJobMonitorFollowTarget(ScanJobMonitorAreas.BOX, boxId = 7))
@@ -440,7 +366,6 @@ class LookupMonitorFlowTest {
         override fun close() {
             finishMatch.countDown()
             finishSecondPage.countDown()
-            finishSecondBox.countDown()
             connections.values.forEach { it.messages.offer(DROP_TRANSPORT) }
             server.stop(0)
             executor.shutdownNow()
