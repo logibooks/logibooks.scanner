@@ -20,8 +20,8 @@ class ScanJobMonitorRepositoryTest {
     @Test
     fun buildScanJobMonitorHubUrl_usesServerRoot() {
         assertEquals(
-            "http://192.168.11.140:8080/hubs/scan-jobs",
-            buildScanJobMonitorHubUrl("http://192.168.11.140:8080/")
+            "http://192.168.11.138:8080/hubs/scan-jobs",
+            buildScanJobMonitorHubUrl("http://192.168.11.138:8080/")
         )
     }
 
