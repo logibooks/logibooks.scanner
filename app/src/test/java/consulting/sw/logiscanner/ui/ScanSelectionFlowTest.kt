@@ -167,6 +167,57 @@ class ScanSelectionFlowTest {
         assertEquals(ScanResultColor.NONE, vm.state.value.scanResultColor)
     }
 
+    @Test fun lookupSelectionSpeaksOnceAfterAcceptingMatchesAndReplaysOnRepeat() {
+        selectJob()
+        core.reply(result(items = listOf("P-1", "P-2"), lookup = "notTarget").copy(count = 0, parcelCount = 2))
+        scan("OUTSIDE-LOOKUP")
+        await { vm.state.value.lastCode == "OUTSIDE-LOOKUP" }
+        assertNull(vm.state.value.parcelSelection)
+        assertEquals(2, vm.state.value.lastParcelCount)
+        assertEquals(ScanResultColor.NOT_FOUND, vm.state.value.scanResultColor)
+        assertTrue(speech.utterances.isEmpty())
+
+        core.reply(offer("Изъять", lookup = true))
+        scan("SHARED")
+        await { vm.state.value.parcelSelection != null }
+        assertEquals(listOf("Выберите товары"), speech.utterances.map { it.text })
+        val confirmation = core.reply(batch(
+            result(lookup = "confirmed", message = "Изъять"),
+            result(lookup = "alreadyConfirmed", message = "Изъять").copy(count = 0),
+            result(lookup = "notTarget").copy(count = 0)
+        ), hold = true)
+        compose.onNodeWithText("Подтвердить (3)").performClick()
+        awaitRequests(3)
+        assertEquals(listOf(2, 3, 5), core.requests.last().selectedParcelIds)
+        assertEquals(listOf("Выберите товары"), speech.utterances.map { it.text })
+        confirmation.countDown()
+        await { vm.state.value.parcelSelection == null && speech.utterances.size == 2 }
+        assertEquals(listOf("Выберите товары", "Изъять"), speech.utterances.map { it.text })
+
+        core.reply(offer(lookup = true))
+        scan("SHARED")
+        await { vm.state.value.parcelSelection != null }
+        compose.onNodeWithText("Первый", substring = true).performClick()
+        compose.onNodeWithText("Третий", substring = true).performClick()
+        core.reply(batch(result(lookup = "alreadyConfirmed", message = "Отложить").copy(count = 0)))
+        compose.onNodeWithText("Подтвердить (1)").performClick()
+        await { vm.state.value.parcelSelection == null && speech.utterances.size == 4 }
+        assertEquals(listOf("Выберите товары", "Изъять", "Выберите товары", "Отложить"), speech.utterances.map { it.text })
+    }
+
+    @Test fun confirmingAnOutsideLookupCandidateDoesNotSpeakTheMatchMessage() {
+        selectJob()
+        core.reply(offer(lookup = true))
+        scan("SHARED")
+        await { vm.state.value.parcelSelection != null }
+        compose.onNodeWithText("Первый", substring = true).performClick()
+        compose.onNodeWithText("Второй", substring = true).performClick()
+        core.reply(batch(result(lookup = "notTarget", message = "Изъять").copy(count = 0)))
+        compose.onNodeWithText("Подтвердить (1)").performClick()
+        await { vm.state.value.parcelSelection == null }
+        assertEquals(listOf("Выберите товары"), speech.utterances.map { it.text })
+    }
+
     @Test fun selectionCanBeSkippedAndSubmissionErrorsRequireANewScan() {
         selectJob()
         core.reply(offer())
@@ -459,12 +510,12 @@ class ScanSelectionFlowTest {
             extId = extId, scanTime = time
         )
 
-        fun offer(message: String? = null) = result().copy(
+        fun offer(message: String? = null, lookup: Boolean = false) = result().copy(
             count = 0, parcelCount = 0, extData = message,
             parcelSelection = ParcelScanSelection(offerId, listOf(
-                ParcelScanChoice(3, "Второй", "018", lookupState = "confirmed"),
-                ParcelScanChoice(2, "Первый", "017", lookupState = "outstanding"),
-                ParcelScanChoice(5, "Третий", lookupState = "notTarget")
+                ParcelScanChoice(3, "Второй", "018", lookupState = "confirmed".takeIf { lookup }),
+                ParcelScanChoice(2, "Первый", "017", lookupState = "outstanding".takeIf { lookup }),
+                ParcelScanChoice(5, "Третий", lookupState = "notTarget".takeIf { lookup })
             ))
         )
 
