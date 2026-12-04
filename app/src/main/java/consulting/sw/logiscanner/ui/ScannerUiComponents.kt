@@ -62,8 +62,6 @@ private val CheckStatusDarkGreenBorder = Color(0xFF66BB6A)
 
 internal val AutoFollowOnIconColor = Color(0xFF4CAF50)
 internal val AutoFollowOffIconColor = Color(0xFFFF9800)
-internal val KgtModeOnIconColor = AutoFollowOnIconColor
-internal val KgtModeOffIconColor = AutoFollowOffIconColor
 
 @Composable
 internal fun ScannerScreenHeader(

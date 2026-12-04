@@ -23,19 +23,21 @@ import com.squareup.moshi.Moshi
 import com.sun.net.httpserver.HttpServer
 import consulting.sw.logiscanner.MainActivity
 import consulting.sw.logiscanner.R
-import consulting.sw.logiscanner.net.BulkyItemsModes
 import consulting.sw.logiscanner.net.LookupScanCandidate
 import consulting.sw.logiscanner.net.ParcelScanChoice
 import consulting.sw.logiscanner.net.ParcelScanSelection
 import consulting.sw.logiscanner.net.RegisterTypes
 import consulting.sw.logiscanner.net.ScanJob
 import consulting.sw.logiscanner.net.ScanRequest
+import consulting.sw.logiscanner.net.StickerTemplates
+import consulting.sw.logiscanner.net.TajikistanExportStickerItemPayload
+import consulting.sw.logiscanner.net.TajikistanExportStickerPayload
 import consulting.sw.logiscanner.net.ScanResultItem
 import consulting.sw.logiscanner.net.ScannedItemSources
 import consulting.sw.logiscanner.printer.BluetoothPrinterDevice
-import consulting.sw.logiscanner.printer.KgtStickerPrintService
+import consulting.sw.logiscanner.printer.StickerPrintService
 import consulting.sw.logiscanner.printer.StickerPrinterClient
-import consulting.sw.logiscanner.printer.TscStickerRenderer
+import consulting.sw.logiscanner.printer.PrinterTestPageRenderer
 import consulting.sw.logiscanner.repo.ScanJobMonitorRepository
 import consulting.sw.logiscanner.repo.ScanRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -315,33 +317,33 @@ class ScanSelectionFlowTest {
         assertEquals(listOf("SERVER-ERROR", "IN-FLIGHT", "BOX"), core.requests.map(ScanRequest::code))
     }
 
-    @Test fun selectedLabelsPrintInOrderAndManualRecoveryClearsTheMatchingError() {
-        selectJob(job.copy(registerType = RegisterTypes.WBR))
+    @Test fun selectedTajikistanLabelsPrintInOrderAndRetryClearsTheMatchingError() {
+        selectJob(tajikistanJob)
         val printer = RecordingPrinter()
         configurePrinter(printer)
         core.reply(offer())
         scan("PRINT")
         await { vm.state.value.parcelSelection != null }
         compose.onNodeWithText("Третий", substring = true).performClick()
-        core.reply(batch(result(extId = "15001"), result(extId = "15002")))
+        core.reply(batch(stickerResult("15001"), stickerResult("15002")))
         compose.onNodeWithText("Подтвердить (2)").performClick()
 
         await { printer.attempts.size == 2 && !vm.state.value.selectionPrinterLoading }
         assertNull(vm.state.value.parcelSelection)
         assertEquals(listOf("15001", "15002"), printer.attempts.toList())
         val failedLabel = SelectionPrintKey(job.id, 2)
-        assertEquals(SelectionPrintWork.Kgt("15001"), vm.state.value.selectionPrintFailures.getValue(failedLabel).work)
+        val failure = vm.state.value.selectionPrintFailures.getValue(failedLabel).work as SelectionPrintWork.Export
+        assertEquals("15001", failure.sticker.orderNumber)
         assertEquals(setOf(failedLabel), vm.state.value.selectionPrintFailures.keys)
-        assertEquals(BulkyItemsModes.SILENT, core.requests.last().bulkyItemsMode)
 
-        compose.runOnIdle { vm.printKgtSticker("15001") }
-        await { printer.attempts.size == 3 && !vm.state.value.printerLoading }
+        compose.runOnIdle { vm.retrySelectionPrint(failedLabel) }
+        await { printer.attempts.size == 3 && !vm.state.value.selectionPrinterLoading }
         assertTrue(vm.state.value.selectionPrintFailures.isEmpty())
         assertEquals(R.string.printer_printed, vm.state.value.printerMessage)
     }
 
     @Test fun printFailuresSurviveJobChangesAndRetryClearsOnlyTheChosenParcel() {
-        val firstJob = job.copy(name = "Первое", registerType = RegisterTypes.WBR)
+        val firstJob = tajikistanJob.copy(name = "Первое")
         val secondJob = firstJob.copy(id = 2, name = "Второе")
         val heldLabel = CompletableDeferred<Unit>()
         val printer = RecordingPrinter { attempt ->
@@ -365,7 +367,7 @@ class ScanSelectionFlowTest {
             scan("FIRST-BATCH")
             await { vm.state.value.parcelSelection != null }
             compose.onNodeWithText("Третий", substring = true).performClick()
-            core.reply(batch(result(extId = "15001"), result(extId = "15002")))
+            core.reply(batch(stickerResult("15001"), stickerResult("15002")))
             compose.onNodeWithText("Подтвердить (2)").performClick()
             await { printer.attempts.size == 2 && firstFailure in vm.state.value.selectionPrintFailures }
 
@@ -385,7 +387,7 @@ class ScanSelectionFlowTest {
             await { vm.state.value.parcelSelection != null }
             compose.onNodeWithText("Второй", substring = true).performClick()
             compose.onNodeWithText("Третий", substring = true).performClick()
-            core.reply(batch(result(extId = "15001")))
+            core.reply(batch(stickerResult("15001")))
             compose.onNodeWithText("Подтвердить (1)").performClick()
             await { secondJobFailure in vm.state.value.selectionPrintFailures && !vm.state.value.selectionPrinterLoading }
 
@@ -407,11 +409,10 @@ class ScanSelectionFlowTest {
     }
 
     private fun configurePrinter(printer: RecordingPrinter) = compose.runOnIdle {
-        ReflectionHelpers.setField(vm, "stickerPrintService", KgtStickerPrintService(TscStickerRenderer(), printer))
+        ReflectionHelpers.setField(vm, "stickerPrintService", StickerPrintService(PrinterTestPageRenderer(), printer))
         state.value = state.value.copy(
             printerBluetoothAddress = printerAddress,
-            bulkyItemsMode = BulkyItemsModes.SILENT,
-            printerAutoPrintEnabled = true
+            relabelingEnabled = true
         )
     }
 
@@ -502,12 +503,23 @@ class ScanSelectionFlowTest {
             lookup: String? = null,
             hasIssues: Boolean = false,
             message: String? = null,
-            time: String? = null,
-            extId: String? = null
+            time: String? = null
         ) = ScanResultItem(
             count = 1, parcelCount = 1, boxCount = 0, scanSource = ScannedItemSources.PARCEL_STICKER,
             itemNumbers = items, extData = message, lookupOutcome = lookup, hasIssues = hasIssues,
-            extId = extId, scanTime = time
+            scanTime = time
+        )
+
+        val tajikistanJob = job.copy(registerType = RegisterTypes.WBR_N, stickerTemplate = StickerTemplates.TAJIKISTAN_EXPORT)
+
+        fun stickerResult(orderNumber: String) = result().copy(
+            stickerTemplate = StickerTemplates.TAJIKISTAN_EXPORT,
+            exportSticker = TajikistanExportStickerPayload(
+                orderNumber = orderNumber, dcBankID = "DCB_123", placesCount = 1,
+                dispatchDate = "2026-11-10", weightKg = 1.0, costRub = 200.0, senderName = "Sender",
+                senderAddress = "Sender address", recipientAddress = "Recipient address", recipientPhone = "123",
+                items = listOf(TajikistanExportStickerItemPayload("Goods", 1))
+            )
         )
 
         fun offer(message: String? = null, lookup: Boolean = false) = result().copy(

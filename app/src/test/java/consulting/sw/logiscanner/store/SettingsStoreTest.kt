@@ -7,7 +7,6 @@ package consulting.sw.logiscanner.store
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
-import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -53,65 +52,6 @@ class SettingsStoreTest {
         val store = SettingsStore(ThrowingPreferenceDataStore())
 
         assertFalse(store.externalScannerEnabled().first())
-    }
-
-    @Test
-    fun printerAutoPrintEnabledDefaultsFalseWhenNoValueWasSaved() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        assertFalse(store.printerAutoPrintEnabled().first())
-    }
-
-    @Test
-    fun setPrinterAutoPrintEnabledPersistsValue() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        store.setPrinterAutoPrintEnabled(true)
-
-        assertTrue(store.printerAutoPrintEnabled().first())
-    }
-
-    @Test
-    fun kgtVoiceEnabledDefaultsFalseWhenNoValueWasSaved() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        assertFalse(store.kgtVoiceEnabled().first())
-    }
-
-    @Test
-    fun setKgtVoiceEnabledPersistsValue() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        store.setKgtVoiceEnabled(true)
-
-        assertTrue(store.kgtVoiceEnabled().first())
-    }
-
-    @Test
-    fun relabelingSubmodeDefaultsKgtWhenNoValueWasSaved() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        assertEquals(RelabelingSubmode.KGT, store.relabelingSubmode().first())
-    }
-
-    @Test
-    fun setRelabelingSubmodePersistsValue() = runTest {
-        val store = SettingsStore(testDataStore())
-
-        store.setRelabelingSubmode(RelabelingSubmode.FULL)
-
-        assertEquals(RelabelingSubmode.FULL, store.relabelingSubmode().first())
-    }
-
-    @Test
-    fun relabelingSubmodeFallsBackToKgtForInvalidSavedValue() = runTest {
-        val store = SettingsStore(
-            FakePreferenceDataStore(
-                preferencesOf(stringPreferencesKey("relabeling_submode") to "bad")
-            )
-        )
-
-        assertEquals(RelabelingSubmode.KGT, store.relabelingSubmode().first())
     }
 
     @Test

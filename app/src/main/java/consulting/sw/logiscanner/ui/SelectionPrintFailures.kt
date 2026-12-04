@@ -20,17 +20,10 @@ internal data class SelectionPrintKey(val jobId: Int, val parcelId: Int)
 
 internal sealed interface SelectionPrintWork {
     data class Invalid(val error: String) : SelectionPrintWork
-    data class Kgt(val code: String) : SelectionPrintWork
     data class Export(val sticker: TajikistanExportSticker) : SelectionPrintWork
 }
 
 internal data class SelectionPrintFailure(val jobName: String, val work: SelectionPrintWork, val message: String)
-
-internal fun Map<SelectionPrintKey, SelectionPrintFailure>.afterKgtReprint(
-    jobId: Int,
-    code: String
-): Map<SelectionPrintKey, SelectionPrintFailure> =
-    filterNot { (key, failure) -> key.jobId == jobId && failure.work == SelectionPrintWork.Kgt(code) }
 
 internal fun LazyListScope.selectionPrintFailureItems(
     failures: Map<SelectionPrintKey, SelectionPrintFailure>,

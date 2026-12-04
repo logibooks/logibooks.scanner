@@ -15,6 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasContentDescription
@@ -27,7 +31,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
-import consulting.sw.logiscanner.net.BulkyItemsModes
 import consulting.sw.logiscanner.net.ParcelCheckStatusProjection
 import consulting.sw.logiscanner.net.ParcelCheckStatusProjectionKinds
 import consulting.sw.logiscanner.net.ScanJobLookupPage
@@ -200,13 +203,52 @@ class ScanJobMonitorRenderingTest {
         compose.onNodeWithText("LATEST-SCAN").assertIsDisplayed()
     }
 
+    @Test fun relabelToggleAppearsOnlyForTajikistanJobsWithAPrinter() {
+        val tajikistanJobId = mutableStateOf<Int?>(null)
+        val printerSelected = mutableStateOf(false)
+        val checked = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                renderMonitor(
+                    ScanJobMonitorSnapshot(scanJobId = 1),
+                    tajikistanJobId = tajikistanJobId.value,
+                    printerSelected = printerSelected.value,
+                    relabelingEnabled = checked.value,
+                    onRelabelingEnabledChange = { checked.value = it }
+                )
+            }
+        }
+        val off = "Relabeling is off. Tap to turn on"
+        val on = "Relabeling is on. Tap to turn off"
+        compose.onNodeWithContentDescription(off).assertDoesNotExist()
+        compose.runOnIdle { printerSelected.value = true }
+        compose.onNodeWithContentDescription(off).assertDoesNotExist()
+        compose.runOnIdle {
+            tajikistanJobId.value = 1
+            printerSelected.value = false
+        }
+        compose.onNodeWithContentDescription(off).assertDoesNotExist()
+        compose.runOnIdle { printerSelected.value = true }
+        compose.onAllNodesWithContentDescription(off).assertCountEquals(1)
+        compose.onNodeWithContentDescription(off).assertIsOff().performClick()
+        compose.onNodeWithContentDescription(on).assertIsOn().performClick()
+        compose.onNodeWithContentDescription(off).assertIsOff().performClick()
+        compose.runOnIdle { printerSelected.value = false }
+        compose.onNodeWithContentDescription(on).assertDoesNotExist()
+        compose.onNodeWithContentDescription(off).assertDoesNotExist()
+    }
+
     @Composable
     private fun renderMonitor(
         snapshot: ScanJobMonitorSnapshot,
         onOpenLookupBox: (Int) -> Unit = {},
         onChangePage: (Int) -> Unit = {},
         lastCode: String? = null,
-        lookupFocus: LookupMonitorFocus? = null
+        lookupFocus: LookupMonitorFocus? = null,
+        tajikistanJobId: Int? = null,
+        printerSelected: Boolean = false,
+        relabelingEnabled: Boolean = false,
+        onRelabelingEnabledChange: (Boolean) -> Unit = {}
     ) {
         val lookup = snapshot.area == ScanJobMonitorAreas.LOOKUP
         ScanJobMonitorPanel(
@@ -219,22 +261,18 @@ class ScanJobMonitorRenderingTest {
             lastScanSource = null,
             lastItemNumbers = emptyList(),
             lastExtData = null,
-            lastExtId = null,
             lastTajikistanExportSticker = null,
-            tajikistanInvoiceJobId = null,
+            tajikistanInvoiceJobId = tajikistanJobId,
             lastScanTime = null,
             loading = false,
             detailLoading = false,
             error = null,
             autoFollow = false,
-            bulkyItemsMode = BulkyItemsModes.OFF,
-            kgtAutoPrintEnabled = false,
-            relabelingModeAvailable = false,
-            printerSelected = false,
+            relabelingEnabled = relabelingEnabled,
+            printerSelected = printerSelected,
             printerLoading = false,
             printerMessage = null,
             printerError = null,
-            onPrintKgtSticker = {},
             onPrintParcelSticker = {},
             loadTajikistanInvoice = { _, _ -> error("Not a TJ job") },
             onPrintTajikistanInvoice = { _, _ -> },
@@ -244,8 +282,7 @@ class ScanJobMonitorRenderingTest {
             onOpenRegister = {},
             onOpenBox = {},
             onToggleAutoFollow = {},
-            onToggleBulkyItemsMode = {},
-            onKgtAutoPrintEnabledChange = {},
+            onRelabelingEnabledChange = onRelabelingEnabledChange,
             onJumpNumberChange = {},
             onJumpToNumber = {},
             onPrintMonitorSticker = { _, _ -> },

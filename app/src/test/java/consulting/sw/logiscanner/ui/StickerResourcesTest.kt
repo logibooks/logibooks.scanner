@@ -52,7 +52,6 @@ class StickerResourcesTest {
     private companion object {
         val stickerResourceIds = listOf(
             R.string.sticker,
-            R.string.kgt_auto_print_sticker,
             R.string.printer_print_sticker,
             R.string.printer_invalid_sticker,
             R.string.printer_printed,

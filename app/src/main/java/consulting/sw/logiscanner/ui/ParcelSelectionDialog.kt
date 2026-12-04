@@ -46,7 +46,7 @@ import consulting.sw.logiscanner.scan.HidScanCollector
 
 internal data class ParcelSelectionState(
     val code: String,
-    val bulkyItemsMode: Int,
+    val relabelingEnabled: Boolean,
     val selection: ParcelScanSelection,
     val checkedIds: Set<Int> = selection.candidates.mapTo(mutableSetOf()) { it.parcelId },
     val submitting: Boolean = false,
@@ -70,7 +70,6 @@ internal data class SelectedParcelScan(
     val parcelId: Int,
     val productName: String?,
     val lookupOutcome: String?,
-    val extId: String?,
     val exportOrderNumber: String?,
     val message: String? = null,
     val hasIssues: Boolean = false

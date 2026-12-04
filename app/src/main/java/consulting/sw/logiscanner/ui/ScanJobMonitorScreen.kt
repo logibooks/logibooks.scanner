@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
@@ -79,7 +78,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import consulting.sw.logiscanner.R
-import consulting.sw.logiscanner.net.BulkyItemsModes
 import consulting.sw.logiscanner.net.ParcelCheckStatusProjection
 import consulting.sw.logiscanner.net.RegisterTypes
 import consulting.sw.logiscanner.net.ScanJobLookupParcel
@@ -107,7 +105,6 @@ internal fun ScanJobMonitorPanel(
     lastExtData: String?,
     lastLookupBox: LookupBoxResult? = null,
     lastSelectedParcels: List<SelectedParcelScan> = emptyList(),
-    lastExtId: String?,
     lastTajikistanExportSticker: TajikistanExportSticker?,
     tajikistanInvoiceJobId: Int?,
     lastScanTime: String?,
@@ -115,14 +112,11 @@ internal fun ScanJobMonitorPanel(
     detailLoading: Boolean,
     error: String?,
     autoFollow: Boolean,
-    bulkyItemsMode: Int,
-    kgtAutoPrintEnabled: Boolean,
-    relabelingModeAvailable: Boolean,
+    relabelingEnabled: Boolean,
     printerSelected: Boolean,
     printerLoading: Boolean,
     printerMessage: String?,
     printerError: String?,
-    onPrintKgtSticker: (String) -> Unit,
     onPrintParcelSticker: (ParcelSticker) -> Unit,
     loadTajikistanInvoice: suspend (Int, Int) -> ByteArray,
     onPrintTajikistanInvoice: (Int, ByteArray) -> Unit,
@@ -132,8 +126,7 @@ internal fun ScanJobMonitorPanel(
     onOpenRegister: () -> Unit,
     onOpenBox: (ScanJobMonitorBox) -> Unit,
     onToggleAutoFollow: () -> Unit,
-    onToggleBulkyItemsMode: () -> Unit,
-    onKgtAutoPrintEnabledChange: (Boolean) -> Unit,
+    onRelabelingEnabledChange: (Boolean) -> Unit,
     onJumpNumberChange: (String) -> Unit,
     onJumpToNumber: () -> Unit,
     onJumpFieldFocusChanged: (Boolean) -> Unit = {},
@@ -194,14 +187,10 @@ internal fun ScanJobMonitorPanel(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
-                MonitorRelabelingControls(
-                    isTajikistanInvoiceJob = tajikistanInvoiceJobId != null,
-                    relabelingOn = bulkyItemsMode != BulkyItemsModes.OFF,
-                    relabelingAvailable = relabelingModeAvailable,
-                    kgtAutoPrintEnabled = kgtAutoPrintEnabled,
-                    printerSelected = printerSelected,
-                    onToggleRelabeling = onToggleBulkyItemsMode,
-                    onKgtAutoPrintEnabledChange = onKgtAutoPrintEnabledChange
+                MonitorRelabelingToggle(
+                    available = tajikistanInvoiceJobId != null && printerSelected,
+                    checked = relabelingEnabled,
+                    onCheckedChange = onRelabelingEnabledChange
                 )
                 if (lookupAvailable) {
                     IconButton(onClick = onToggleMonitorView, modifier = Modifier.size(36.dp)) {
@@ -344,12 +333,10 @@ internal fun ScanJobMonitorPanel(
                     lastExtData = lastExtData,
                     lastLookupBox = lastLookupBox,
                     lastSelectedParcels = lastSelectedParcels,
-                    lastExtId = lastExtId,
                     lastTajikistanExportSticker = lastTajikistanExportSticker,
                     lastScanTime = lastScanTime,
                     printerSelected = printerSelected,
                     printerLoading = printerLoading,
-                    onPrintKgtSticker = onPrintKgtSticker,
                     snapshot = snapshot,
                     detailSnapshot = detailSnapshot,
                     onPrintMonitorSticker = onPrintMonitorSticker
@@ -414,7 +401,6 @@ internal fun ScanJobMonitorPanel(
                         onExpandParcel = { id ->
                             expandedLookupParcelId = id.takeUnless { id == expandedLookupParcelId }
                         },
-                        onPrintKgtSticker = onPrintKgtSticker,
                         onPrintParcelSticker = onPrintParcelSticker,
                         loadTajikistanInvoice = loadTajikistanInvoice,
                         onPrintTajikistanInvoice = onPrintTajikistanInvoice,
@@ -429,7 +415,6 @@ internal fun ScanJobMonitorPanel(
                     highlightedParcelId = highlightedParcelId,
                     printerSelected = printerSelected,
                     printerLoading = printerLoading,
-                    onPrintKgtSticker = onPrintKgtSticker,
                     onPrintParcelSticker = onPrintParcelSticker,
                     tajikistanInvoiceJobId = tajikistanInvoiceJobId,
                     loadTajikistanInvoice = loadTajikistanInvoice,
@@ -454,7 +439,6 @@ private fun LookupMonitorParcels(
     tajikistanInvoiceJobId: Int?,
     pageNavigationEnabled: Boolean,
     onExpandParcel: (Int) -> Unit,
-    onPrintKgtSticker: (String) -> Unit,
     onPrintParcelSticker: (ParcelSticker) -> Unit,
     loadTajikistanInvoice: suspend (Int, Int) -> ByteArray,
     onPrintTajikistanInvoice: (Int, ByteArray) -> Unit,
@@ -492,7 +476,6 @@ private fun LookupMonitorParcels(
                     highlighted = focus != null,
                     printerSelected = printerSelected,
                     printerLoading = printerLoading,
-                    onPrintKgtSticker = onPrintKgtSticker,
                     onPrintParcelSticker = onPrintParcelSticker,
                     tajikistanInvoiceJobId = tajikistanInvoiceJobId,
                     loadTajikistanInvoice = loadTajikistanInvoice,
@@ -525,59 +508,25 @@ private fun LookupMonitorParcels(
 }
 
 @Composable
-internal fun MonitorRelabelingControls(
-    isTajikistanInvoiceJob: Boolean,
-    relabelingOn: Boolean,
-    relabelingAvailable: Boolean,
-    kgtAutoPrintEnabled: Boolean,
-    printerSelected: Boolean,
-    onToggleRelabeling: () -> Unit,
-    onKgtAutoPrintEnabledChange: (Boolean) -> Unit
+private fun MonitorRelabelingToggle(
+    available: Boolean,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
-    if (!isTajikistanInvoiceJob) {
-        IconButton(
-            onClick = onToggleRelabeling,
-            enabled = relabelingAvailable,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Inventory2,
-                contentDescription = stringResource(
-                    if (relabelingOn) R.string.relabeling_mode_disable else R.string.relabeling_mode_enable
-                ),
-                tint = when {
-                    !relabelingAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
-                    relabelingOn -> KgtModeOnIconColor
-                    else -> KgtModeOffIconColor
-                },
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-    if (isTajikistanInvoiceJob || relabelingAvailable) {
-        val autoPrintOn = if (isTajikistanInvoiceJob) relabelingOn else kgtAutoPrintEnabled
-        val autoPrintAvailable = printerSelected && relabelingAvailable
-        IconToggleButton(
-            checked = autoPrintOn,
-            onCheckedChange = { enabled ->
-                if (isTajikistanInvoiceJob) onToggleRelabeling() else onKgtAutoPrintEnabledChange(enabled)
-            },
-            enabled = autoPrintAvailable,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_auto_print),
-                contentDescription = stringResource(
-                    if (isTajikistanInvoiceJob) R.string.tj_auto_print else R.string.kgt_auto_print_sticker
-                ),
-                tint = when {
-                    !autoPrintAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
-                    autoPrintOn -> KgtModeOnIconColor
-                    else -> KgtModeOffIconColor
-                },
-                modifier = Modifier.size(18.dp)
-            )
-        }
+    if (!available) return
+    IconToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.size(36.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_auto_print),
+            contentDescription = stringResource(
+                if (checked) R.string.relabeling_mode_disable else R.string.relabeling_mode_enable
+            ),
+            tint = if (checked) AutoFollowOnIconColor else AutoFollowOffIconColor,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -755,7 +704,6 @@ internal fun MonitorBoxDetail(
     highlightedParcelId: Int?,
     printerSelected: Boolean,
     printerLoading: Boolean,
-    onPrintKgtSticker: (String) -> Unit,
     onPrintParcelSticker: (ParcelSticker) -> Unit,
     tajikistanInvoiceJobId: Int?,
     loadTajikistanInvoice: suspend (Int, Int) -> ByteArray,
@@ -935,7 +883,6 @@ internal fun MonitorBoxDetail(
                         highlighted = highlighted,
                         printerSelected = printerSelected,
                         printerLoading = printerLoading,
-                        onPrintKgtSticker = onPrintKgtSticker,
                         onPrintParcelSticker = onPrintParcelSticker,
                         onPrintOzonSticker = { onPrintMonitorSticker(snapshot.scanJobId, it) },
                         tajikistanInvoiceJobId = tajikistanInvoiceJobId?.takeIf { it == snapshot.scanJobId },
@@ -960,7 +907,6 @@ internal fun MonitorParcelRow(
     highlighted: Boolean,
     printerSelected: Boolean,
     printerLoading: Boolean,
-    onPrintKgtSticker: (String) -> Unit,
     onPrintParcelSticker: (ParcelSticker) -> Unit,
     tajikistanInvoiceJobId: Int?,
     loadTajikistanInvoice: suspend (Int, Int) -> ByteArray,
@@ -1130,7 +1076,6 @@ internal fun MonitorParcelRow(
                 weightCorrection = weightCorrection,
                 printerSelected = printerSelected,
                 printerLoading = printerLoading,
-                onPrintKgtSticker = onPrintKgtSticker,
                 onPrintParcelSticker = onPrintParcelSticker,
                 onPrintOzonSticker = onPrintOzonSticker
             )
@@ -1211,7 +1156,6 @@ private fun MonitorParcelAttributes(
     weightCorrection: MonitorWeightCorrection?,
     printerSelected: Boolean,
     printerLoading: Boolean,
-    onPrintKgtSticker: (String) -> Unit,
     onPrintParcelSticker: (ParcelSticker) -> Unit,
     onPrintOzonSticker: (MonitorStickerTarget) -> Unit
 ) {
@@ -1242,13 +1186,6 @@ private fun MonitorParcelAttributes(
                     label = stringResource(attribute.labelResId),
                     value = value,
                     correctedValue = correctedValue
-                )
-            } else if (attribute.labelResId == R.string.monitor_parcel_ext_id && kgtStickerCode(value) != null) {
-                KgtPrintAttribute(
-                    label = stringResource(attribute.labelResId),
-                    value = value.orEmpty(),
-                    printEnabled = canManualPrintKgtSticker(value, printerSelected),
-                    onPrintKgtSticker = onPrintKgtSticker
                 )
             } else if (attribute.labelResId == R.string.monitor_parcel_posting_number &&
                 !value.isNullOrBlank() && ozonTarget != null
@@ -1422,22 +1359,6 @@ private fun MonitorAttribute(label: String, value: String) {
 }
 
 @Composable
-private fun KgtPrintAttribute(
-    label: String,
-    value: String,
-    printEnabled: Boolean,
-    onPrintKgtSticker: (String) -> Unit
-) {
-    StickerPrintAttribute(
-        label = label,
-        value = value,
-        printEnabled = printEnabled,
-        contentDescription = stringResource(R.string.printer_print_sticker),
-        onPrint = { onPrintKgtSticker(value) }
-    )
-}
-
-@Composable
 private fun StickerPrintAttribute(
     label: String,
     value: String,
@@ -1512,12 +1433,10 @@ internal fun LocalScanResult(
     lastExtData: String?,
     lastLookupBox: LookupBoxResult? = null,
     lastSelectedParcels: List<SelectedParcelScan> = emptyList(),
-    lastExtId: String?,
     lastTajikistanExportSticker: TajikistanExportSticker?,
     lastScanTime: String?,
     printerSelected: Boolean,
     printerLoading: Boolean,
-    onPrintKgtSticker: (String) -> Unit,
     snapshot: ScanJobMonitorSnapshot?,
     detailSnapshot: ScanJobMonitorSnapshot?,
     onPrintMonitorSticker: (Int, MonitorStickerTarget) -> Unit
@@ -1529,7 +1448,6 @@ internal fun LocalScanResult(
         lastScanSource = lastScanSource,
         lastItemNumbers = lastItemNumbers,
         lastExtData = lastExtData,
-        lastExtId = lastExtId,
         lastScanTime = lastScanTime
     ) ?: return
     val displayTime = formatLocalScanResultTime(display.scanTime)
@@ -1621,25 +1539,9 @@ internal fun LocalScanResult(
             selected.message?.takeIf(String::isNotBlank)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
-            selected.extId?.takeIf { kgtStickerCode(it) != null }?.let { extId ->
-                KgtPrintAttribute(
-                    stringResource(R.string.monitor_parcel_ext_id),
-                    extId,
-                    !printerLoading && canManualPrintKgtSticker(extId, printerSelected),
-                    onPrintKgtSticker
-                )
-            }
             selected.exportOrderNumber?.let {
                 MonitorAttribute(stringResource(R.string.printer_tj_sticker_order), it)
             }
-        }
-        display.extId?.takeIf { lastSelectedParcels.isEmpty() && kgtStickerCode(it) != null }?.let { extId ->
-            KgtPrintAttribute(
-                label = stringResource(R.string.monitor_parcel_ext_id),
-                value = extId,
-                printEnabled = canManualPrintKgtSticker(extId, printerSelected),
-                onPrintKgtSticker = onPrintKgtSticker
-            )
         }
         lastTajikistanExportSticker?.takeIf { lastSelectedParcels.isEmpty() }?.let { sticker ->
             MonitorAttribute(
