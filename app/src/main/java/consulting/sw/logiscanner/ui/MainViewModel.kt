@@ -59,6 +59,9 @@ enum class ScanResultColor {
     NONE, NOT_FOUND, OK, ISSUE, SERVER_ERROR, IGNORED
 }
 
+private fun ScanResultItem.isLookupMatch(): Boolean =
+    lookupOutcome == "confirmed" || lookupOutcome == "alreadyConfirmed"
+
 fun determineScanResultColor(result: ScanResultItem): ScanResultColor {
     return when {
         result.isLookupBoxScan() -> {
@@ -68,7 +71,7 @@ fun determineScanResultColor(result: ScanResultItem): ScanResultColor {
                 ScanResultColor.NOT_FOUND
             }
         }
-        result.lookupOutcome == "confirmed" || result.lookupOutcome == "alreadyConfirmed" -> ScanResultColor.OK
+        result.isLookupMatch() -> ScanResultColor.OK
         result.lookupOutcome == "noOutstanding" -> ScanResultColor.IGNORED
         result.lookupOutcome in setOf("inspectBox", "ambiguous") || result.hasIssues -> ScanResultColor.ISSUE
         result.count == 0 -> ScanResultColor.NOT_FOUND
@@ -1321,7 +1324,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { openParcelSelectionState(it, pending) }
                     val discardedCodes = scanInput.discardQueued().map(AcceptedScan::code).distinct()
                     _state.update { it.copy(parcelSelection = pending.copy(discardedCodes = discardedCodes)) }
-                    speakScanText(parcelSelectionSpeech(result.extData, parcelSelectionPrompt()))
+                    // Older Core versions can include the Lookup match phrase with the offer.
+                    val isLookup = selection.candidates.any { it.lookupState != null }
+                    val offerMessage = result.extData.takeUnless { isLookup }
+                    speakScanText(parcelSelectionSpeech(offerMessage, parcelSelectionPrompt()))
                 } else {
                     applyScanResult(job, code, result, options)
                 }
@@ -1608,6 +1614,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             finishParcelSelection(pending)
+            items.firstNotNullOfOrNull { item ->
+                item.extData?.takeIf { item.isLookupMatch() && it.isNotBlank() }
+            }?.let(::speakScanText)
             enqueueSelectionPrinting(job.id, job.name, printWork)
         }
     }
