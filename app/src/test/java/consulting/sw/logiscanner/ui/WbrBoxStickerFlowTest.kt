@@ -74,7 +74,7 @@ class WbrBoxStickerFlowTest {
             compose.runOnIdle {
                 vm = ViewModelProvider(compose.activity)[MainViewModel::class.java]
                 field(vm, "scanJobMonitorRepo", repo)
-                field(vm, "stickerPrintService", KgtStickerPrintService(TscStickerRenderer(), client))
+                field(vm, "stickerPrintService", StickerPrintService(PrinterTestPageRenderer(), client))
                 val stateField = MainViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
                 flow = stateField.get(vm) as MutableStateFlow<MainState>
                 flow.value = flow.value.copy(isLoggedIn = true, printerBluetoothAddress = "AA:BB",
@@ -173,7 +173,7 @@ class WbrBoxStickerFlowTest {
             compose.runOnIdle {
                 vm = ViewModelProvider(compose.activity)[MainViewModel::class.java]
                 field(vm, "scanJobMonitorRepo", repo)
-                field(vm, "stickerPrintService", KgtStickerPrintService(TscStickerRenderer(), client))
+                field(vm, "stickerPrintService", StickerPrintService(PrinterTestPageRenderer(), client))
                 val stateField = MainViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
                 flow = stateField.get(vm) as MutableStateFlow<MainState>
                 flow.value = flow.value.copy(isLoggedIn = true, selectedScanJob = job)

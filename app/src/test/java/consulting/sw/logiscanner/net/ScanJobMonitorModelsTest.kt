@@ -302,7 +302,6 @@ class ScanJobMonitorModelsTest {
         assertEquals(1, snapshot.box?.parcels?.size)
         assertTrue(snapshot.box!!.parcels!!.first().isInRegister)
         assertTrue(snapshot.box!!.parcels!!.first().weightCorrectionEligible)
-        assertEquals("15", snapshot.box!!.parcels!!.first().extId)
         assertEquals("WBR-BAR-1", snapshot.box!!.parcels!!.first().barcode)
         assertEquals("Tashkent", snapshot.box!!.parcels!!.first().destinationCity)
         assertEquals(ParcelCheckStatusProjectionKinds.RESTRICTION, snapshot.box!!.parcels!!.first().checkStatusProjection?.kind)
@@ -351,7 +350,6 @@ class ScanJobMonitorModelsTest {
 
         assertNotNull(result)
         assertEquals(900, result!!.scanCodeId)
-        assertEquals("15", result.extId)
         assertEquals("2026-05-15T21:31:00+03:00", result.scanTime)
         assertEquals(ScanJobMonitorAreas.BOX, result.followTarget.area)
         assertEquals(7, result.followTarget.boxId)
@@ -360,20 +358,14 @@ class ScanJobMonitorModelsTest {
     }
 
     @Test
-    fun scanRequest_serializesBulkyItemsMode() {
+    fun scanRequestsOmitBulkyItemsModeAndRetainParcelSelectionSupport() {
         val adapter = Moshi.Builder().build().adapter(ScanRequest::class.java)
-
-        val json = adapter.toJson(
-            ScanRequest(
-                id = 7,
-                code = "SHK-1",
-                bulkyItemsMode = BulkyItemsModes.NOTIFY
-            )
-        )
-
-        assertTrue(json.contains("\"id\":7"))
-        assertTrue(json.contains("\"code\":\"SHK-1\""))
-        assertTrue(json.contains("\"bulkyItemsMode\":2"))
+        for (request in listOf(ScanRequest(7, "SHK-1"), ScanRequest(7, "SHK-1", selectionId = "id", selectedParcelIds = listOf(4)))) {
+            val json = adapter.toJson(request)
+            assertTrue(json.contains("\"supportsParcelSelection\":true"))
+            assertTrue(!json.contains("bulkyItemsMode"))
+            assertEquals(request, adapter.fromJson(json))
+        }
     }
 
     @Test

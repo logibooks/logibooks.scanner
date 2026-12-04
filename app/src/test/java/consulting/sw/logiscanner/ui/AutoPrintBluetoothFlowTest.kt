@@ -9,6 +9,11 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.Looper
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModelProvider
 import com.sun.net.httpserver.HttpServer
 import consulting.sw.logiscanner.MainActivity
@@ -16,14 +21,14 @@ import consulting.sw.logiscanner.net.RegisterTypes
 import consulting.sw.logiscanner.net.ScanJob
 import consulting.sw.logiscanner.net.StickerTemplates
 import consulting.sw.logiscanner.printer.BluetoothPrinterClient
-import consulting.sw.logiscanner.printer.KgtStickerPrintService
+import consulting.sw.logiscanner.printer.StickerPrintService
+import consulting.sw.logiscanner.printer.ParcelSticker
 import consulting.sw.logiscanner.printer.PrinterNotFoundException
 import consulting.sw.logiscanner.printer.PrinterTestError
 import consulting.sw.logiscanner.printer.PrinterTestStage
 import consulting.sw.logiscanner.printer.PrinterUnavailableException
-import consulting.sw.logiscanner.printer.TscStickerRenderer
+import consulting.sw.logiscanner.printer.PrinterTestPageRenderer
 import consulting.sw.logiscanner.repo.ScanRepository
-import consulting.sw.logiscanner.store.RelabelingSubmode
 import consulting.sw.logiscanner.store.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -42,6 +47,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBluetoothDevice
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowBluetoothSocket
 import java.io.IOException
 import java.io.ByteArrayOutputStream
@@ -73,24 +79,28 @@ class AutoPrintBluetoothFlowTest {
     @After fun resetPrinterPreferences() = runBlocking {
         val settings = SettingsStore(app)
         settings.setPrinterBluetoothAddress(null)
-        settings.setPrinterAutoPrintEnabled(false)
-        settings.setRelabelingSubmode(RelabelingSubmode.KGT)
+        ReflectionHelpers.getField<DataStore<Preferences>>(settings, "dataStore").edit {
+            it.remove(booleanPreferencesKey("printer_auto_print_enabled"))
+            it.remove(stringPreferencesKey("relabeling_submode"))
+        }
+        Unit
     }
 
     @Test fun loginConnectsAndKeepsTheSocketAcrossOperatorAndActivityTransitions() {
         val settings = SettingsStore(app)
         runBlocking {
             settings.setPrinterBluetoothAddress(firstAddress)
-            settings.setPrinterAutoPrintEnabled(false)
-            settings.setRelabelingSubmode(RelabelingSubmode.KGT)
+            ReflectionHelpers.getField<DataStore<Preferences>>(settings, "dataStore").edit {
+                it[booleanPreferencesKey("printer_auto_print_enabled")] = true
+                it[stringPreferencesKey("relabeling_submode")] = "kgt"
+            }
         }
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
         val vm = ViewModelProvider(activity.get())[MainViewModel::class.java]
         val state = stateOf(vm)
         try {
             waitFor("saved printer preferences") {
-                state.value.printerBluetoothAddress == firstAddress && !state.value.printerAutoPrintEnabled &&
-                    state.value.relabelingSubmode == RelabelingSubmode.KGT
+                state.value.printerBluetoothAddress == firstAddress && !state.value.relabelingEnabled
             }
             assertTrue(opened.isEmpty())
             state.value = state.value.copy(isLoggedIn = true)
@@ -99,16 +109,16 @@ class AutoPrintBluetoothFlowTest {
             assertFalse(state.value.isScanning)
             assertEquals("", readLabel(first))
 
-            vm.selectScanJob(wbrJob)
-            vm.printKgtSticker("15")
+            vm.selectScanJob(tajikistanJob())
+            vm.printParcelSticker(ParcelSticker.WbrN("15001"))
             waitFor("manual print on the prepared socket") { state.value.printerMessage != null }
             assertTrue(readLabel(first).contains("15"))
             assertEquals(1, opened.size)
 
-            vm.setPrinterAutoPrintEnabled(true)
-            waitFor("auto-print enabled") { state.value.printerAutoPrintEnabled }
-            vm.setPrinterAutoPrintEnabled(false)
-            waitFor("auto-print disabled") { !state.value.printerAutoPrintEnabled }
+            vm.setRelabelingEnabled(true)
+            waitFor("relabeling enabled") { state.value.relabelingEnabled }
+            vm.setRelabelingEnabled(false)
+            waitFor("relabeling disabled") { !state.value.relabelingEnabled }
             assertTrue(first.isConnected)
             assertEquals(1, opened.size)
 
@@ -136,7 +146,6 @@ class AutoPrintBluetoothFlowTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(changed.isConnected)
             vm.selectScanJob(wbrJob)
-            vm.setRelabelingSubmode(RelabelingSubmode.FULL)
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(changed.isConnected)
             assertEquals(2, opened.size)
@@ -164,15 +173,18 @@ class AutoPrintBluetoothFlowTest {
             assertTrue(first.isConnected)
             assertEquals(1, opened.size)
 
+            vm.selectScanJob(tajikistanJob())
+            vm.setRelabelingEnabled(true)
+            assertTrue(state.value.relabelingEnabled)
             vm.setPrinterBluetoothAddress(null)
             waitFor("cleared printer connection") {
-                state.value.printerBluetoothAddress == null && !first.isConnected
+                state.value.printerBluetoothAddress == null && !first.isConnected && !state.value.relabelingEnabled
             }
             assertEquals(1, opened.size)
 
             vm.setPrinterBluetoothAddress(secondAddress)
             replacement = connected(1)
-            assertNull(state.value.selectedScanJob)
+            assertFalse(state.value.relabelingEnabled)
             assertEquals(secondAddress, opened[1].first)
 
             activity.pause().stop()
@@ -187,12 +199,10 @@ class AutoPrintBluetoothFlowTest {
         waitFor("socket release on activity destruction") { !replacement.isConnected }
     }
 
-    @Test fun eligibleWbrAndTajikistanScansShareTheLoginConnectionAndRecoverAfterDisconnect() {
+    @Test fun onlyTajikistanRelabelingPrintsAndItRecoversAfterDisconnect() {
         val settings = SettingsStore(app)
         runBlocking {
             settings.setPrinterBluetoothAddress(firstAddress)
-            settings.setPrinterAutoPrintEnabled(true)
-            settings.setRelabelingSubmode(RelabelingSubmode.KGT)
         }
         val body = AtomicReference("""{"count":1,"parcelCount":1,"boxCount":0,"scanSource":10,"itemNumbers":[],"extId":"15"}""")
         val reconnectedBeforeResponse = AtomicBoolean(false)
@@ -214,36 +224,26 @@ class AutoPrintBluetoothFlowTest {
             MainViewModel::class.java.getDeclaredField("scanRepo").apply { isAccessible = true }
                 .set(vm, ScanRepository("http://127.0.0.1:${server.address.port}/api/", "test"))
             waitFor("saved printer preferences") {
-                state.value.printerBluetoothAddress == firstAddress && state.value.printerAutoPrintEnabled &&
-                    state.value.relabelingSubmode == RelabelingSubmode.KGT
+                state.value.printerBluetoothAddress == firstAddress && !state.value.relabelingEnabled
             }
             state.value = state.value.copy(isLoggedIn = true)
             vm.selectScanJob(wbrJob)
             val wbr = connected(0)
-            vm.toggleBulkyItemsMode()
+            vm.setRelabelingEnabled(true)
+            assertFalse(state.value.relabelingEnabled)
             vm.startScanning()
             vm.onScanned("wbr-barcode")
-            waitFor("WBR auto-print") { !state.value.isBusy && state.value.printerMessage != null }
-            assertTrue(readLabel(wbr).contains("15"))
+            waitFor("WBR scan accepted") { !state.value.isBusy && state.value.lastCode == "wbr-barcode" }
+            assertEquals("", readLabel(wbr))
             assertEquals(1, opened.size)
 
             shadowOf(wbr).inputStreamFeeder.close()
-            waitFor("WBR printer disconnect") { !wbr.isConnected }
+            waitFor("printer disconnect") { !wbr.isConnected }
             assertEquals(firstAddress, configuredPrinterAddress(state.value))
             reconnectGate.set(CountDownLatch(1))
-            vm.onScanned("second-wbr-barcode")
-            val reconnected = connected(1)
-            waitFor("WBR auto-print after reconnect") {
-                readLabel(reconnected).contains("15") && !state.value.isBusy && state.value.printerMessage != null
-            }
-            assertTrue("The new connection should be ready before the response", reconnectedBeforeResponse.get())
-            reconnectGate.set(null)
-
-            val tjJob = wbrJob.copy(id = 2, registerType = 0, stickerTemplate = StickerTemplates.TAJIKISTAN_EXPORT)
-            vm.selectScanJob(tjJob)
-            vm.setRelabelingSubmode(RelabelingSubmode.FULL)
-            vm.toggleBulkyItemsMode()
-            val tj = reconnected
+            vm.selectScanJob(tajikistanJob())
+            vm.setRelabelingEnabled(true)
+            assertTrue(state.value.relabelingEnabled)
             assertFalse(state.value.isScanning)
             body.set("""
                 {"count":1,"parcelCount":1,"boxCount":0,"scanSource":10,"itemNumbers":[],"stickerTemplate":"TJ_EXPORT",
@@ -255,7 +255,9 @@ class AutoPrintBluetoothFlowTest {
             vm.startScanning()
             vm.onScanned("tj-barcode")
             waitFor("TJ auto-print") { !state.value.isBusy && state.value.printerMessage != null }
+            val tj = connected(1)
             assertTrue(readLabel(tj).contains("12345678901"))
+            assertTrue("The new connection should be ready before the response", reconnectedBeforeResponse.get())
             assertEquals(2, opened.size)
         } finally {
             reconnectGate.getAndSet(null)?.countDown()
@@ -299,7 +301,7 @@ class AutoPrintBluetoothFlowTest {
 
     @Test fun printerCheckReportsBluetoothErrorsDuringConnectAndSend() = runBlocking {
         val client = BluetoothPrinterClient(app, this)
-        val service = KgtStickerPrintService(TscStickerRenderer(), client)
+        val service = StickerPrintService(PrinterTestPageRenderer(), client)
         try {
             refuseNextConnection.set(true)
             val connectFailure = service.printTestPage(firstAddress, "Printer test")
@@ -329,9 +331,10 @@ class AutoPrintBluetoothFlowTest {
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
+    private fun tajikistanJob() = wbrJob.copy(id = 2, registerType = 0, stickerTemplate = StickerTemplates.TAJIKISTAN_EXPORT)
+
     private fun stateOf(vm: MainViewModel): MutableStateFlow<MainState> =
-        MainViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(vm) as MutableStateFlow<MainState>
+        ReflectionHelpers.getField(vm, "_state")
 
     private fun connected(index: Int): BluetoothSocket {
         waitFor("connection ${index + 1}") { opened.getOrNull(index)?.second?.isConnected == true }

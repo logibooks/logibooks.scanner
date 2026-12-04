@@ -15,7 +15,6 @@ import androidx.lifecycle.viewModelScope
 import com.microsoft.signalr.HubException
 import consulting.sw.logiscanner.BuildConfig
 import consulting.sw.logiscanner.R
-import consulting.sw.logiscanner.net.BulkyItemsModes
 import consulting.sw.logiscanner.net.StickerTemplates
 import consulting.sw.logiscanner.net.SCAN_JOB_STATUS_IN_PROGRESS
 import consulting.sw.logiscanner.net.ScanJob
@@ -26,12 +25,12 @@ import consulting.sw.logiscanner.net.ScanJobMonitorTargetKinds
 import consulting.sw.logiscanner.net.ScanResultItem
 import consulting.sw.logiscanner.printer.BluetoothPrinterClient
 import consulting.sw.logiscanner.printer.BluetoothPrinterDevice
-import consulting.sw.logiscanner.printer.KgtStickerPrintResult
-import consulting.sw.logiscanner.printer.KgtStickerPrintService
+import consulting.sw.logiscanner.printer.StickerPrintResult
+import consulting.sw.logiscanner.printer.StickerPrintService
 import consulting.sw.logiscanner.printer.ParcelSticker
 import consulting.sw.logiscanner.printer.PrinterPermissionMissingException
 import consulting.sw.logiscanner.printer.PrinterTestReport
-import consulting.sw.logiscanner.printer.TscStickerRenderer
+import consulting.sw.logiscanner.printer.PrinterTestPageRenderer
 import consulting.sw.logiscanner.printer.TajikistanExportSticker
 import consulting.sw.logiscanner.printer.validateForPrinting
 import consulting.sw.logiscanner.repo.LoginRepository
@@ -39,7 +38,6 @@ import consulting.sw.logiscanner.repo.ScanJobMonitorRepository
 import consulting.sw.logiscanner.repo.ScanJobMonitorScope
 import consulting.sw.logiscanner.repo.ScanJobRepository
 import consulting.sw.logiscanner.repo.ScanRepository
-import consulting.sw.logiscanner.store.RelabelingSubmode
 import consulting.sw.logiscanner.store.SettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -107,10 +105,7 @@ internal data class MainState(
     val monitorPageError: String? = null,
     val monitorConnectionError: String? = null,
     val monitorAutoFollow: Boolean = true,
-    val bulkyItemsMode: Int = BulkyItemsModes.OFF,
-    val printerAutoPrintEnabled: Boolean = false,
-    val kgtVoiceEnabled: Boolean = false,
-    val relabelingSubmode: RelabelingSubmode = RelabelingSubmode.KGT,
+    val relabelingEnabled: Boolean = false,
     val printerBluetoothAddress: String? = null,
     val bondedPrinters: List<BluetoothPrinterDevice> = emptyList(),
     val printerLoading: Boolean = false,
@@ -135,7 +130,6 @@ internal data class MainState(
     val lastLookupBox: LookupBoxResult? = null,
     val lastSelectedParcels: List<SelectedParcelScan> = emptyList(),
     val parcelSelection: ParcelSelectionState? = null,
-    val lastExtId: String? = null,
     val lastTajikistanExportSticker: TajikistanExportSticker? = null,
     val lastScanTime: String? = null,
     val scanResultColor: ScanResultColor = ScanResultColor.NONE,
@@ -156,7 +150,6 @@ internal fun openParcelSelectionState(state: MainState, selection: ParcelSelecti
         lastExtData = null,
         lastLookupBox = null,
         lastSelectedParcels = emptyList(),
-        lastExtId = null,
         lastTajikistanExportSticker = null,
         lastScanTime = null
     )
@@ -181,8 +174,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsStore = SettingsStore(application)
     private val bluetoothPrinter = BluetoothPrinterClient(application, viewModelScope)
-    private val stickerPrintService = KgtStickerPrintService(
-        renderer = TscStickerRenderer(),
+    private val stickerPrintService = StickerPrintService(
+        renderer = PrinterTestPageRenderer(),
         client = bluetoothPrinter
     )
     private val _state = MutableStateFlow(MainState())
@@ -206,7 +199,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var monitorNavigationVersion = 0
     private var scanSessionVersion = 0
     private val scanInput = ScanInputQueue<AcceptedScan>()
-    private var selectionOptions: ScanProcessingOptions? = null
     private var selectionPrintJob: Job? = null
     private var selectionPrintAccountVersion = 0
     private var signingOut = false
@@ -242,62 +234,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            settingsStore.printerAutoPrintEnabled().collect { enabled ->
-                _state.update { it.copy(printerAutoPrintEnabled = enabled) }
-            }
-        }
-
-        viewModelScope.launch {
-            settingsStore.kgtVoiceEnabled().collect { enabled ->
-                _state.update {
-                    it.copy(
-                        kgtVoiceEnabled = enabled,
-                        bulkyItemsMode = applyRelabelingVoiceSetting(
-                            it.relabelingSubmode,
-                            it.bulkyItemsMode,
-                            enabled
-                        )
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            settingsStore.relabelingSubmode().collect { submode ->
-                _state.update {
-                    val printerSelected = hasSelectedPrinter(it.printerBluetoothAddress)
-                    it.copy(
-                        relabelingSubmode = submode,
-                        bulkyItemsMode = normalizeRelabelingMode(
-                            it.selectedScanJob,
-                            submode,
-                            it.bulkyItemsMode,
-                            it.kgtVoiceEnabled,
-                            printerSelected
-                        )
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
             settingsStore.printerBluetoothAddress().collect { address ->
                 if (address != state.value.printerBluetoothAddress) {
                     cancelPrinterTest()
                     cancelMonitorStickerPrint()
                 }
                 _state.update {
-                    val nextSubmode = if (address.isNullOrBlank()) RelabelingSubmode.KGT else it.relabelingSubmode
                     it.copy(
                         printerBluetoothAddress = address,
-                        relabelingSubmode = nextSubmode,
-                        bulkyItemsMode = normalizeRelabelingMode(
-                            it.selectedScanJob,
-                            nextSubmode,
-                            it.bulkyItemsMode,
-                            it.kgtVoiceEnabled,
-                            hasSelectedPrinter(address)
-                        )
+                        relabelingEnabled = it.relabelingEnabled &&
+                            relabelingAvailable(it.selectedScanJob, hasSelectedPrinter(address))
                     )
                 }
             }
@@ -438,58 +384,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setPrinterAutoPrintEnabled(value: Boolean) {
-        if (value && !hasSelectedPrinter(state.value.printerBluetoothAddress)) {
-            return
-        }
-        // Let the preference collector apply each toggle so an older save cannot undo a newer UI update.
-        _state.update { it.copy(printerError = null, printerMessage = null) }
-        viewModelScope.launch {
-            settingsStore.setPrinterAutoPrintEnabled(value)
-        }
-    }
-
-    fun setKgtVoiceEnabled(value: Boolean) {
-        _state.update {
-            it.copy(
-                kgtVoiceEnabled = value,
-                bulkyItemsMode = applyRelabelingVoiceSetting(
-                    it.relabelingSubmode,
-                    it.bulkyItemsMode,
-                    value
-                )
-            )
-        }
-        viewModelScope.launch {
-            settingsStore.setKgtVoiceEnabled(value)
-        }
-    }
-
-    fun setRelabelingSubmode(value: RelabelingSubmode) {
-        if (value == RelabelingSubmode.FULL && !hasSelectedPrinter(state.value.printerBluetoothAddress)) {
-            return
-        }
-
-        _state.update {
-            val printerSelected = hasSelectedPrinter(it.printerBluetoothAddress)
-            it.copy(
-                relabelingSubmode = value,
-                bulkyItemsMode = normalizeRelabelingMode(
-                    it.selectedScanJob,
-                    value,
-                    it.bulkyItemsMode,
-                    it.kgtVoiceEnabled,
-                    printerSelected
-                ),
-                printerError = null,
-                printerMessage = null
-            )
-        }
-        viewModelScope.launch {
-            settingsStore.setRelabelingSubmode(value)
-        }
-    }
-
     fun setPrinterBluetoothAddress(value: String?) {
         if (value != state.value.printerBluetoothAddress) {
             cancelPrinterTest()
@@ -505,9 +399,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            if (value.isNullOrBlank()) {
-                settingsStore.setRelabelingSubmode(RelabelingSubmode.KGT)
-            }
             settingsStore.setPrinterBluetoothAddress(value)
         }
     }
@@ -615,12 +506,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         printerTestJob?.cancel()
         printerTestJob = null
         _state.update { it.copy(printerTestRunning = false, printerTestReport = null, printerTestError = null) }
-    }
-
-    fun printKgtSticker(code: String) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            printKgtStickerInternal(code)
-        }
     }
 
     fun printParcelSticker(sticker: ParcelSticker) {
@@ -847,13 +732,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cancelMonitorStickerPrint()
                 lookupRequest = LookupMonitorRequest()
             }
-            val nextBulkyItemsMode = normalizeRelabelingMode(
-                job,
-                state.value.relabelingSubmode,
-                state.value.bulkyItemsMode,
-                state.value.kgtVoiceEnabled,
-                hasSelectedPrinter(state.value.printerBluetoothAddress)
-            )
             val typeDisplay = if (job != null && ::scanJobRepo.isInitialized) {
                 scanJobRepo.getScanJobTypeDisplay(job.type)
             } else {
@@ -871,7 +749,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     monitorSelectedScope = ScanJobMonitorScope(overviewArea),
                     monitorDetailLoading = false,
                     monitorError = null,
-                    bulkyItemsMode = nextBulkyItemsMode,
+                    relabelingEnabled = it.relabelingEnabled &&
+                        relabelingAvailable(job, hasSelectedPrinter(it.printerBluetoothAddress)),
                     monitorJumpNumber = if (jobChanged) "" else it.monitorJumpNumber,
                     monitorJumpLoading = false,
                     monitorHighlightedParcelId = null,
@@ -883,7 +762,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastExtData = if (jobChanged) null else it.lastExtData,
                     lastLookupBox = if (jobChanged) null else it.lastLookupBox,
                     lastSelectedParcels = if (jobChanged) emptyList() else it.lastSelectedParcels,
-                    lastExtId = if (jobChanged) null else it.lastExtId,
                     lastTajikistanExportSticker = if (jobChanged) null else it.lastTajikistanExportSticker,
                     lastScanTime = if (jobChanged) null else it.lastScanTime,
                     error = null, 
@@ -993,17 +871,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!state.value.monitorAutoFollow) supersedeMonitorPosition()
     }
 
-    fun toggleBulkyItemsMode() {
+    fun setRelabelingEnabled(enabled: Boolean) {
         _state.update {
-            it.copy(
-                bulkyItemsMode = nextRelabelingMode(
-                    job = it.selectedScanJob,
-                    submode = it.relabelingSubmode,
-                    currentMode = it.bulkyItemsMode,
-                    voiceEnabled = it.kgtVoiceEnabled,
-                    printerSelected = hasSelectedPrinter(it.printerBluetoothAddress)
-                )
-            )
+            it.copy(relabelingEnabled = enabled &&
+                relabelingAvailable(it.selectedScanJob, hasSelectedPrinter(it.printerBluetoothAddress)))
         }
     }
 
@@ -1337,7 +1208,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 monitorJumpNumber = "",
                 monitorJumpLoading = false,
                 monitorHighlightedParcelId = null,
-                bulkyItemsMode = BulkyItemsModes.OFF,
+                relabelingEnabled = false,
                 isScanning = false,
                 lastCode = null,
                 lastParcelCount = null,
@@ -1347,7 +1218,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastExtData = null,
                 lastLookupBox = null,
                 lastSelectedParcels = emptyList(),
-                lastExtId = null,
                 lastScanTime = null,
                 scanResultColor = ScanResultColor.NONE,
                 error = message
@@ -1399,7 +1269,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Queued and in-flight results belong to the job selection that accepted the scan.
         scanSessionVersion += 1
         scanInput.reset()
-        selectionOptions = null
         tts?.stop()
         colorResetJob?.cancel()
         _state.update {
@@ -1408,7 +1277,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onScanned(code: String) {
-        if (state.value.parcelSelection != null) {
+        val current = state.value
+        if (current.parcelSelection != null) {
             onScanDuringParcelSelection()
             return
         }
@@ -1438,12 +1308,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (job.supportsLookupMonitor()) supersedeMonitorPosition()
-        val accepted = AcceptedScan(job, code, scanProcessingOptions(job), monitorNavigationVersion)
+        val relabelingEnabled = current.relabelingEnabled &&
+            relabelingAvailable(job, hasSelectedPrinter(current.printerBluetoothAddress))
+        val accepted = AcceptedScan(job, code, relabelingEnabled, monitorNavigationVersion)
         if (scanInput.begin(accepted)) processAcceptedScan(accepted)
     }
 
     private fun processAcceptedScan(accepted: AcceptedScan) {
-        val (job, code, options, navigationVersion) = accepted
+        val (job, code, relabelingEnabled, navigationVersion) = accepted
         val sessionVersion = scanSessionVersion
         reconnectPrinterIfNeeded()
         
@@ -1462,12 +1334,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val result = scanRepo.scan(job.id, code, options.bulkyItemsMode)
+                val result = scanRepo.scan(job.id, code)
                 if (sessionVersion != scanSessionVersion) return@launch
                 val selection = result.parcelSelection
                 if (selection != null) {
-                    selectionOptions = options
-                    val pending = ParcelSelectionState(code, options.bulkyItemsMode, selection)
+                    val pending = ParcelSelectionState(code, relabelingEnabled, selection)
                     _state.update { openParcelSelectionState(it, pending) }
                     val discardedCodes = scanInput.discardQueued().map(AcceptedScan::code).distinct()
                     _state.update { it.copy(parcelSelection = pending.copy(discardedCodes = discardedCodes)) }
@@ -1476,7 +1347,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val offerMessage = result.extData.takeUnless { isLookup }
                     speakScanText(parcelSelectionSpeech(offerMessage, parcelSelectionPrompt()))
                 } else {
-                    applyScanResult(job, code, result, options, navigationVersion)
+                    applyScanResult(job, code, result, relabelingEnabled, navigationVersion)
                 }
             } catch (ex: Exception) {
                 if (sessionVersion != scanSessionVersion) return@launch
@@ -1489,7 +1360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             selectedScanJob = null,
                             selectedScanJobTypeDisplay = null,
-                            bulkyItemsMode = BulkyItemsModes.OFF,
+                            relabelingEnabled = false,
                             isScanning = false,
                             lastCode = null,
                             lastParcelCount = null,
@@ -1499,7 +1370,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastExtData = null,
                             lastLookupBox = null,
                             lastSelectedParcels = emptyList(),
-                            lastExtId = null,
                             lastTajikistanExportSticker = null,
                             lastScanTime = null,
                             error = getApplication<Application>().getString(R.string.scan_error_job_invalid),
@@ -1519,7 +1389,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastExtData = null,
                             lastLookupBox = null,
                             lastSelectedParcels = emptyList(),
-                            lastExtId = null,
                             lastScanTime = OffsetDateTime.now().toString(),
                             error = getApplication<Application>().getString(R.string.scan_error_server),
                             scanResultColor = ScanResultColor.SERVER_ERROR
@@ -1548,40 +1417,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private data class AcceptedScan(
         val job: ScanJob,
         val code: String,
-        val options: ScanProcessingOptions,
+        val relabelingEnabled: Boolean,
         val navigationVersion: Int
     )
-
-    private data class ScanProcessingOptions(
-        val printerSelected: Boolean,
-        val submode: RelabelingSubmode,
-        val relabelingMode: Int,
-        val voiceEnabled: Boolean,
-        val bulkyItemsMode: Int
-    )
-
-    private fun scanProcessingOptions(job: ScanJob): ScanProcessingOptions {
-        val current = state.value
-        val printerSelected = hasSelectedPrinter(current.printerBluetoothAddress)
-        val submode = current.relabelingSubmode
-        val voiceEnabled = submode == RelabelingSubmode.KGT && current.kgtVoiceEnabled
-        val relabelingMode = normalizeRelabelingMode(job, submode, current.bulkyItemsMode, voiceEnabled, printerSelected)
-        return ScanProcessingOptions(
-            printerSelected, submode, relabelingMode, voiceEnabled,
-            backendBulkyItemsMode(job, submode, relabelingMode, voiceEnabled)
-        )
-    }
 
     private fun applyScanResult(
         job: ScanJob,
         code: String,
         result: ScanResultItem,
-        options: ScanProcessingOptions,
+        relabelingEnabled: Boolean,
         navigationVersion: Int,
         selectionResult: Boolean = false
     ): SelectionPrintWork? {
-        val (printerSelected, submode, relabelingMode, voiceEnabled, bulkyItemsMode) = options
-        val autoPrintEnabled = state.value.printerAutoPrintEnabled
         val tajikistanValidation = if (
             result.stickerTemplate == StickerTemplates.TAJIKISTAN_EXPORT
         ) {
@@ -1591,10 +1438,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val tajikistanSticker = tajikistanValidation?.sticker
         val tajikistanAutoPrintAction = tajikistanExportStickerAutoPrintAction(
-            submode,
-            relabelingMode,
-            printerSelected,
-            job,
+            relabelingEnabled,
             result,
             hasPrintableSticker = tajikistanSticker != null
         )
@@ -1611,7 +1455,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastExtData = result.extData,
                 lastLookupBox = result.lookupBoxResult(),
                 lastSelectedParcels = emptyList(),
-                lastExtId = result.extId,
                 lastTajikistanExportSticker = if (stickerDataError != null) {
                     null
                 } else {
@@ -1629,14 +1472,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             followLocalScanResult(result, !job.supportsLookupMonitor() || navigationVersion == monitorNavigationVersion)
         }
 
-        val kgt = kgtStickerCode(result.extId).takeIf {
-            shouldAutoPrintKgtSticker(autoPrintEnabled, job, bulkyItemsMode, result, printerSelected)
-        }
         val export = tajikistanSticker.takeIf {
             tajikistanAutoPrintAction == TajikistanExportStickerAutoPrintAction.PRINT
         }
         if (!selectionResult) {
-            kgt?.let(::printKgtSticker)
             export?.let { sticker ->
                 viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                     printTajikistanExportStickerInternal(sticker)
@@ -1644,24 +1483,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val extIdSpeechText = if (!result.extId.isNullOrBlank()) {
-            getApplication<Application>().getString(R.string.bulky_items_number_speech, result.extId)
-        } else {
-            null
+        if (!selectionResult && !result.extData.isNullOrBlank()) {
+            speakScanText(result.extData)
         }
-        val speechText = scanResultSpeechText(
-            submode,
-            relabelingMode,
-            voiceEnabled,
-            extIdSpeechText,
-            result.extData.takeUnless { selectionResult }
-        )
-        speakScanText(speechText)
         resetScanColor()
         return when {
             !selectionResult -> null
             stickerDataError != null -> SelectionPrintWork.Invalid(stickerDataError)
-            kgt != null -> SelectionPrintWork.Kgt(kgt)
             export != null -> SelectionPrintWork.Export(export)
             else -> null
         }
@@ -1713,7 +1541,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun finishParcelSelection(pending: ParcelSelectionState) {
-        selectionOptions = null
         val warning = pending.discardedCodes.takeIf { it.isNotEmpty() }?.let { codes ->
             getApplication<Application>().getString(R.string.parcel_selection_rescan_codes, codes.joinToString(", "))
         }
@@ -1729,7 +1556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(parcelSelection = pending.copy(submitting = true), isBusy = true) }
         viewModelScope.launch {
             val result = try {
-                scanRepo.scan(job.id, pending.code, pending.bulkyItemsMode, pending.selection.id, ids)
+                scanRepo.scan(job.id, pending.code, pending.selection.id, ids)
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {
@@ -1745,13 +1572,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(parcelSelection = pending.copy(stale = true)) }
                 return@launch
             }
-            val options = selectionOptions ?: scanProcessingOptions(job).copy(bulkyItemsMode = pending.bulkyItemsMode)
             val choices = pending.selection.candidates.associateBy { it.parcelId }
             val printWork = mutableListOf<Pair<Int, SelectionPrintWork>>()
             val selected = ids.zip(items).map { (id, result) ->
-                applyScanResult(job, pending.code, result, options, navigationVersion, selectionResult = true)
+                applyScanResult(job, pending.code, result, pending.relabelingEnabled, navigationVersion, selectionResult = true)
                     ?.let { printWork.add(id to it) }
-                SelectedParcelScan(id, choices[id]?.productName, result.lookupOutcome, result.extId,
+                SelectedParcelScan(id, choices[id]?.productName, result.lookupOutcome,
                     result.exportSticker?.orderNumber, result.extData, result.hasIssues)
             }
             if (items.isNotEmpty()) {
@@ -1835,7 +1661,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val error = try {
                 when (operation) {
                     is SelectionPrintWork.Invalid -> operation.error
-                    is SelectionPrintWork.Kgt -> printerResultError(stickerPrintService.print(address, operation.code))
                     is SelectionPrintWork.Export ->
                         printerResultError(stickerPrintService.printTajikistanExportSticker(address, operation.sticker))
                 }
@@ -1886,9 +1711,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         email = it.email,
                         password = "",
                         externalScannerEnabled = it.externalScannerEnabled,
-                        printerAutoPrintEnabled = it.printerAutoPrintEnabled,
-                        kgtVoiceEnabled = it.kgtVoiceEnabled,
-                        relabelingSubmode = it.relabelingSubmode,
                         printerBluetoothAddress = it.printerBluetoothAddress,
                         bondedPrinters = it.bondedPrinters
                     )
@@ -1925,33 +1747,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lookupRefresh?.trySend(Unit)
     }
 
-    private suspend fun printKgtStickerInternal(code: String) {
-        val stickerCode = kgtStickerCode(code)
-        if (stickerCode == null) {
-            _state.update {
-                it.copy(
-                    printerError = getApplication<Application>().getString(R.string.printer_invalid_sticker),
-                    printerMessage = null
-                )
-            }
-            return
-        }
-
-        _state.update { it.copy(printerLoading = true, printerError = null, printerMessage = null) }
-        val jobId = state.value.selectedScanJob?.id
-        val accountVersion = selectionPrintAccountVersion
-        try {
-            val result = stickerPrintService.print(state.value.printerBluetoothAddress, stickerCode)
-            if (accountVersion != selectionPrintAccountVersion) return
-            if (result == KgtStickerPrintResult.Success && jobId != null) {
-                _state.update { it.copy(selectionPrintFailures = it.selectionPrintFailures.afterKgtReprint(jobId, stickerCode)) }
-            }
-            applyPrinterResult(result)
-        } finally {
-            if (accountVersion == selectionPrintAccountVersion) _state.update { it.copy(printerLoading = false) }
-        }
-    }
-
     private suspend fun printTajikistanExportStickerInternal(sticker: TajikistanExportSticker) {
         _state.update { it.copy(printerLoading = true, printerError = null, printerMessage = null) }
         try {
@@ -1978,8 +1773,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun applyPrinterResult(result: KgtStickerPrintResult) {
-        if (result == KgtStickerPrintResult.PermissionMissing) {
+    private fun applyPrinterResult(result: StickerPrintResult) {
+        if (result == StickerPrintResult.PermissionMissing) {
             setPrinterPermissionDenied()
             return
         }
@@ -1989,17 +1784,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun printerResultError(result: KgtStickerPrintResult): String? {
+    private fun printerResultError(result: StickerPrintResult): String? {
         val app = getApplication<Application>()
         return when (result) {
-            KgtStickerPrintResult.Success -> null
-            KgtStickerPrintResult.MissingPrinter -> app.getString(R.string.printer_select_required)
-            KgtStickerPrintResult.PermissionMissing -> app.getString(R.string.printer_permission_missing)
-            is KgtStickerPrintResult.PrinterNotFound -> app.getString(R.string.printer_not_found)
-            is KgtStickerPrintResult.InvalidSticker -> app.getString(
+            StickerPrintResult.Success -> null
+            StickerPrintResult.MissingPrinter -> app.getString(R.string.printer_select_required)
+            StickerPrintResult.PermissionMissing -> app.getString(R.string.printer_permission_missing)
+            is StickerPrintResult.PrinterNotFound -> app.getString(R.string.printer_not_found)
+            is StickerPrintResult.InvalidSticker -> app.getString(
                 if (result.contentOverflow) R.string.printer_tj_sticker_overflow else R.string.printer_invalid_sticker
             )
-            is KgtStickerPrintResult.Failed -> app.getString(
+            is StickerPrintResult.Failed -> app.getString(
                 R.string.printer_print_failed,
                 result.message?.takeIf(String::isNotBlank) ?: app.getString(R.string.error_unknown)
             )

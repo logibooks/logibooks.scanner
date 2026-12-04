@@ -31,7 +31,7 @@ class WbrBoxStickerRenderingTest {
                 MonitorParcelRow(
                     parcel = parcel.value, registerType = RegisterTypes.OZON, weightCorrection = null,
                     expanded = true, highlighted = false, printerSelected = printerSelected.value,
-                    printerLoading = false, onPrintKgtSticker = {}, onPrintParcelSticker = {},
+                    printerLoading = false, onPrintParcelSticker = {},
                     tajikistanInvoiceJobId = null, loadTajikistanInvoice = { _, _ -> error("Not an invoice") },
                     onPrintTajikistanInvoice = { _, _ -> },
                     onPrintOzonSticker = { printed = it }, onToggleExpanded = {}
@@ -76,7 +76,7 @@ class WbrBoxStickerRenderingTest {
                 MonitorBoxDetail(
                     snapshot = snapshot.copy(box = box.value), loading = false, highlightedParcelId = null,
                     printerSelected = printerSelected.value, printerLoading = busy.value,
-                    onPrintKgtSticker = {}, onPrintParcelSticker = {}, onOpenRegister = {},
+                    onPrintParcelSticker = {}, onOpenRegister = {},
                     tajikistanInvoiceJobId = null, loadTajikistanInvoice = { _, _ -> error("Not a TJ job") },
                     onPrintTajikistanInvoice = { _, _ -> },
                     onPrintMonitorSticker = { _, target -> printed = target.id }
@@ -137,7 +137,7 @@ class WbrBoxStickerRenderingTest {
                 MonitorBoxDetail(
                     snapshot = ScanJobMonitorSnapshot(box = box.value, lookupFoundCount = 3, lookupNotFoundCount = 8),
                     loading = false, highlightedParcelId = null, printerSelected = false, printerLoading = false,
-                    onPrintKgtSticker = {}, onPrintParcelSticker = {}, onOpenRegister = {},
+                    onPrintParcelSticker = {}, onOpenRegister = {},
                     tajikistanInvoiceJobId = null, loadTajikistanInvoice = { _, _ -> error("Not a TJ job") },
                     onPrintTajikistanInvoice = { _, _ -> }, onPrintMonitorSticker = { _, _ -> }
                 )
@@ -161,9 +161,9 @@ class WbrBoxStickerRenderingTest {
                 LocalScanResult(
                     lastCode = code.value, lastParcelCount = 1, lastBoxCount = 0,
                     lastScanSource = source.value, lastItemNumbers = numbers.value,
-                    lastExtData = null, lastExtId = null, lastTajikistanExportSticker = null,
+                    lastExtData = null, lastTajikistanExportSticker = null,
                     lastScanTime = null, printerSelected = false, printerLoading = false,
-                    onPrintKgtSticker = {}, snapshot = snapshot.value, detailSnapshot = null,
+                    snapshot = snapshot.value, detailSnapshot = null,
                     onPrintMonitorSticker = { _, _ -> }
                 )
             }
@@ -201,9 +201,8 @@ class WbrBoxStickerRenderingTest {
                 LocalScanResult(
                     lastCode = "raw-scanned-sticker", lastParcelCount = 1, lastBoxCount = 1,
                     lastScanSource = source.value, lastItemNumbers = numbers.value,
-                    lastExtData = null, lastExtId = null, lastTajikistanExportSticker = null,
+                    lastExtData = null, lastTajikistanExportSticker = null,
                     lastScanTime = null, printerSelected = printerSelected.value, printerLoading = busy.value,
-                    onPrintKgtSticker = {},
                     snapshot = snapshot.value, detailSnapshot = detail.value, onPrintMonitorSticker = { _, target -> printed = target.id }
                 )
             }

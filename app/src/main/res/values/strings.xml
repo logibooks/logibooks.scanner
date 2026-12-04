@@ -23,7 +23,6 @@ This file is a part of LogiScanner application
     <string name="settings_back">Back</string>
     <string name="settings_checks_title">Checks</string>
     <string name="settings_printer_title">Printer</string>
-    <string name="settings_relabeling_mode_title">Marking mode</string>
     <string name="settings_hid_title">External scanner device</string>
 
     <string name="select_scan_job">Select Scan Job</string>
@@ -57,16 +56,8 @@ This file is a part of LogiScanner application
     <string name="monitor_lookup_page">%1$d / %2$d</string>
     <string name="monitor_lookup_previous_page">Previous page</string>
     <string name="monitor_lookup_next_page">Next page</string>
-    <string name="bulky_items_mode_enable">BI mode is off. Tap to turn on</string>
-    <string name="bulky_items_mode_disable">BI mode is on. Tap to turn off</string>
     <string name="relabeling_mode_enable">Relabeling is off. Tap to turn on</string>
     <string name="relabeling_mode_disable">Relabeling is on. Tap to turn off</string>
-    <string name="tj_auto_print">TJ invoice auto-print</string>
-    <string name="relabeling_mode_full">Full</string>
-    <string name="relabeling_mode_kgt_only">KGT</string>
-    <string name="bulky_items_number_speech">BI number: %1$s</string>
-    <string name="kgt_auto_print_sticker">Automatically print sticker</string>
-    <string name="kgt_voice_enabled_label">With voice</string>
     <string name="printer_select">Select printer</string>
     <string name="printer_none">No printer</string>
     <string name="printer_select_required">Select a printer before printing</string>
@@ -166,7 +157,6 @@ This file is a part of LogiScanner application
     <string name="monitor_parcel_scanned_sticker">Scanned sticker</string>
     <string name="monitor_parcel_scanned_user">Scanned by</string>
     <string name="monitor_parcel_scanned_time">Time</string>
-    <string name="monitor_parcel_ext_id">BI number</string>
     <string name="monitor_parcel_shk">SHK</string>
     <string name="monitor_parcel_wb_sticker">WB sticker</string>
     <string name="monitor_parcel_seller_sticker">Seller sticker</string>

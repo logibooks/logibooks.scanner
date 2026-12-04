@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import consulting.sw.logiscanner.net.ParcelScanChoice
@@ -32,7 +32,7 @@ class ParcelSelectionTest {
 
     private val choice = ParcelScanChoice(2, "Кабель", "017", sortMessage = "В зону сортировки")
     private val other = ParcelScanChoice(3, "Зарядное устройство", "018", sortMessage = "Передайте на проверку")
-    private var pending = mutableStateOf(ParcelSelectionState("LABEL", 0, ParcelScanSelection("id", listOf(choice, other))))
+    private var pending = mutableStateOf(ParcelSelectionState("LABEL", false, ParcelScanSelection("id", listOf(choice, other))))
 
     @Test fun startsCheckedShowsDistinctBoxesAndAllowsSkipping() {
         var submitted: Set<Int>? = null
@@ -74,7 +74,7 @@ class ParcelSelectionTest {
     @Config(qualifiers = "ru-w400dp-h300dp")
     fun staleSelectionShowsRescanErrorOnShortScreen() {
         val many = (1..40).map { ParcelScanChoice(it, "Товар $it") }
-        val stale = ParcelSelectionState("LABEL", 0, ParcelScanSelection("id", many), stale = true)
+        val stale = ParcelSelectionState("LABEL", false, ParcelScanSelection("id", many), stale = true)
         compose.setContent {
             MaterialTheme {
                 ParcelSelectionDialog(stale, onToggle = {}, onConfirm = {}, onSkip = {}, onClose = {})
@@ -84,8 +84,7 @@ class ParcelSelectionTest {
         compose.onNodeWithText("Закрыть").assertIsDisplayed()
     }
 
-    @Test fun eachSelectedParcelKeepsItsMessageAndManualPrintAction() {
-        val printed = mutableListOf<String>()
+    @Test fun eachSelectedParcelKeepsItsMessage() {
         compose.setContent {
             MaterialTheme {
                 LocalScanResult(
@@ -96,15 +95,14 @@ class ParcelSelectionTest {
                     lastItemNumbers = emptyList(),
                     lastExtData = null,
                     lastSelectedParcels = listOf(
-                        SelectedParcelScan(2, "Кабель", null, "K000001", null, "Передайте на проверку", true),
-                        SelectedParcelScan(3, "Зарядное устройство", null, "K000002", null)
+                        SelectedParcelScan(2, "Кабель", null, null, "Передайте на проверку", true),
+                        SelectedParcelScan(3, "Зарядное устройство", null, null)
                     ),
-                    lastExtId = "K000002",
+
                     lastTajikistanExportSticker = null,
                     lastScanTime = null,
                     printerSelected = true,
                     printerLoading = false,
-                    onPrintKgtSticker = { printed += it },
                     snapshot = null,
                     detailSnapshot = null,
                     onPrintMonitorSticker = { _, _ -> }
@@ -113,35 +111,17 @@ class ParcelSelectionTest {
         }
         compose.onNodeWithText("Передайте на проверку").assertIsDisplayed()
         compose.onNodeWithText("Кабель #2 · Требуется проверка").assertIsDisplayed()
-        val buttons = compose.onAllNodesWithContentDescription("Напечатать стикер")
-        buttons[0].performClick()
-        buttons[1].performClick()
-        assertEquals(listOf("K000001", "K000002"), printed)
-    }
-
-    @Test fun successfulReprintClearsOnlyThatStickersFailure() {
-        val first = SelectionPrintKey(1, 1)
-        val second = SelectionPrintKey(1, 2)
-        val export = SelectionPrintKey(1, 3)
-        val otherJob = SelectionPrintKey(2, 1)
-        val remaining = mapOf(
-            first to SelectionPrintFailure("First job", SelectionPrintWork.Kgt("K000001"), "First failure"),
-            second to SelectionPrintFailure("First job", SelectionPrintWork.Kgt("K000002"), "Second failure"),
-            export to SelectionPrintFailure("First job", SelectionPrintWork.Invalid("Export failure"), "Export failure"),
-            otherJob to SelectionPrintFailure("Second job", SelectionPrintWork.Kgt("K000001"), "Other job failure")
-        ).afterKgtReprint(1, "K000001")
-        assertEquals(setOf(second, export, otherJob), remaining.keys)
+        compose.onNodeWithContentDescription("Напечатать стикер").assertDoesNotExist()
     }
 
     @Test fun aNewSelectionClearsOldScanResultsAndGatesSettings() {
         val old = MainState(
             lastCode = "OLD",
-            lastSelectedParcels = listOf(SelectedParcelScan(2, "Кабель", null, "K000001", null)),
-            lastExtId = "K000001"
+            lastSelectedParcels = listOf(SelectedParcelScan(2, "Кабель", null, null))
+
         )
         val opened = openParcelSelectionState(old, pending.value)
         assertNull(opened.lastCode)
-        assertNull(opened.lastExtId)
         assertTrue(opened.lastSelectedParcels.isEmpty())
         assertFalse(openSettingsState(opened).settingsOpen)
         assertTrue(openSettingsState(old).settingsOpen)

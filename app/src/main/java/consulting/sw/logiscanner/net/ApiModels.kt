@@ -48,13 +48,6 @@ object RegisterTypes {
     const val WBR_N = 2 * 1024 * 1024 + WBR
 }
 
-/** Bulky item mode values sent with scan requests. */
-object BulkyItemsModes {
-    const val OFF = 0
-    const val SILENT = 1
-    const val NOTIFY = 2
-}
-
 object ScanJobMonitorAreas {
     const val BOXES = 0
     const val BOX = 1
@@ -131,8 +124,6 @@ data class ScanJobMonitorParcel(
     var scannedTime: String? = null,
     var parcelId: Int? = null,
     var parcelNumber: String = "",
-    /** WBR bulky item number displayed as "Номер КГТ". */
-    var extId: String? = null,
     var shk: String? = null,
     var sticker: String? = null,
     var wbSticker: String? = null,
@@ -258,8 +249,6 @@ data class LabelPrintPayload(
 data class ScanRequest(
     val id: Int,
     val code: String,
-    /** Scanner-selected bulky item mode; backend accepts non-off only for WBR. */
-    val bulkyItemsMode: Int = BulkyItemsModes.OFF,
     val supportsParcelSelection: Boolean = true,
     val selectionId: String? = null,
     val selectedParcelIds: List<Int>? = null
@@ -275,8 +264,6 @@ data class ScanResultItem(
     val extData: String?,
     val lookupOutcome: String? = null,
     val lookupCandidates: List<LookupScanCandidate>? = null,
-    /** WBR bulky item number returned after a BI-mode parcel scan. */
-    val extId: String? = null,
     val hasIssues: Boolean = false,
     val scanCodeId: Int = 0,
     val scanTime: String? = null,

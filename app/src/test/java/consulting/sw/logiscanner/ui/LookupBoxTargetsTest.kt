@@ -41,12 +41,10 @@ class LookupBoxTargetsTest {
                     lastItemNumbers = listOf("017"),
                     lastExtData = null,
                     lastLookupBox = box.value,
-                    lastExtId = null,
                     lastTajikistanExportSticker = null,
                     lastScanTime = null,
                     printerSelected = false,
                     printerLoading = false,
-                    onPrintKgtSticker = {},
                     snapshot = null,
                     detailSnapshot = null,
                     onPrintMonitorSticker = { _, _ -> }
