@@ -47,6 +47,16 @@ This file is a part of LogiScanner application
     <string name="count_result">Найдено посылок: %d</string>
 
     <string name="monitor_title">Монитор сканирования</string>
+    <string name="monitor_lookup_title">Монитор поиска</string>
+    <string name="monitor_retry">Повторить</string>
+    <string name="monitor_back_to_lookup">К посылкам для поиска</string>
+    <string name="monitor_lookup_parcel_found">Найдена</string>
+    <string name="monitor_lookup_without_box">Без коробки</string>
+    <string name="monitor_lookup_box_progress">Найдено %1$d из %2$d</string>
+    <string name="monitor_lookup_empty">Нет посылок по заданным условиям</string>
+    <string name="monitor_lookup_page">%1$d / %2$d</string>
+    <string name="monitor_lookup_previous_page">Предыдущая страница</string>
+    <string name="monitor_lookup_next_page">Следующая страница</string>
     <string name="bulky_items_mode_enable">Режим КГТ выключен. Нажмите, чтобы включить</string>
     <string name="bulky_items_mode_disable">Режим КГТ включен. Нажмите, чтобы выключить</string>
     <string name="relabeling_mode_enable">Перемаркировка выключена. Нажмите, чтобы включить</string>
