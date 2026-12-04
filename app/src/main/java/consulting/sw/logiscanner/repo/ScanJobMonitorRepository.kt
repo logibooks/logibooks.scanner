@@ -12,6 +12,7 @@ import com.squareup.moshi.Moshi
 import consulting.sw.logiscanner.net.ErrMessage
 import consulting.sw.logiscanner.net.LabelPrintPayload
 import consulting.sw.logiscanner.net.NetworkModule
+import consulting.sw.logiscanner.net.ScanJobMonitorAreas
 import consulting.sw.logiscanner.net.ScanJobMonitorObserveRequest
 import consulting.sw.logiscanner.net.ScanJobMonitorSnapshot
 import consulting.sw.logiscanner.net.ScanJobMonitorTarget
@@ -40,6 +41,8 @@ data class ScanJobMonitorScope(
     val bucketIndex: Int? = null
 )
 
+internal const val LOOKUP_MONITOR_PAGE_SIZE = 50
+
 class ScanJobMonitorRepository(
     baseUrl: String,
     private val token: String,
@@ -53,9 +56,14 @@ class ScanJobMonitorRepository(
 
     private var hubConnection: HubConnection? = null
     private var scanJobsHubConnection: HubConnection? = null
-    private var snapshotHandler: ((ScanJobMonitorSnapshot) -> Unit)? = null
-    private var closedHandler: ((Int, Int) -> Unit)? = null
-    private var connectionClosedHandler: ((Throwable?) -> Unit)? = null
+    private data class MonitorHandlers(
+        val snapshot: (ScanJobMonitorSnapshot) -> Unit,
+        val closed: (Int, Int) -> Unit,
+        val connectionClosed: (Throwable?) -> Unit
+    )
+
+    @Volatile
+    private var monitorHandlers: MonitorHandlers? = null
     private var scanJobsChangedHandler: (() -> Unit)? = null
     private var scanJobsConnectionClosedHandler: ((Throwable?) -> Unit)? = null
     @Volatile
@@ -73,6 +81,20 @@ class ScanJobMonitorRepository(
             bucketIndex = scope.bucketIndex
         )
     }
+
+    internal suspend fun loadLookupPage(
+        scanJobId: Int,
+        page: Int,
+        followParcelId: Int? = null
+    ): ScanJobMonitorSnapshot =
+        api.getScanJobMonitor(
+            bearer = "Bearer $token",
+            id = scanJobId,
+            area = ScanJobMonitorAreas.LOOKUP,
+            page = page,
+            pageSize = LOOKUP_MONITOR_PAGE_SIZE,
+            followParcelId = followParcelId
+        )
 
     suspend fun loadBoxLabel(boxId: Int, template: String): LabelPrintPayload = loadLabel {
         api.getBoxLabel("Bearer $token", boxId, template)
@@ -115,36 +137,23 @@ class ScanJobMonitorRepository(
         onConnectionClosed: (Throwable?) -> Unit
     ) {
         withContext(Dispatchers.IO) {
-            val connection = hubMutex.withLock {
-                snapshotHandler = onSnapshot
-                closedHandler = onClosed
-                connectionClosedHandler = onConnectionClosed
-
-                ensureConnection()
-            }
-
-            if (connection.connectionState != HubConnectionState.CONNECTED) {
-                connection.start().awaitHubStart()
-            } else {
-                // Clear any prior subscription before starting a new one on the same connection
-                runCatching {
-                    connection.invoke("ClearScanJobMonitor")
-                        .timeout(HUB_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        .blockingAwait()
-                }.onFailure { exception ->
-                    Log.w(TAG, "Failed to clear previous subscription before re-observing; proceeding with new ObserveScanJob anyway", exception)
+            hubMutex.withLock {
+                val connection = ensureConnection()
+                monitorHandlers = MonitorHandlers(onSnapshot, onClosed, onConnectionClosed)
+                if (connection.connectionState != HubConnectionState.CONNECTED) {
+                    connection.start().timeout(HUB_OBSERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS).blockingAwait()
                 }
+                // Core switches area groups and keeps the current job's close group attached.
+                connection.invoke(
+                    "ObserveScanJob",
+                    ScanJobMonitorObserveRequest(
+                        scanJobId = scanJobId,
+                        area = scope.area,
+                        boxId = scope.boxId,
+                        bucketIndex = scope.bucketIndex
+                    )
+                ).timeout(HUB_OBSERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS).blockingAwait()
             }
-
-            connection.invoke(
-                "ObserveScanJob",
-                ScanJobMonitorObserveRequest(
-                    scanJobId = scanJobId,
-                    area = scope.area,
-                    boxId = scope.boxId,
-                    bucketIndex = scope.bucketIndex
-                )
-            ).blockingAwait()
         }
     }
 
@@ -223,9 +232,7 @@ class ScanJobMonitorRepository(
     suspend fun stop() {
         withContext(Dispatchers.IO) {
             hubMutex.withLock {
-                snapshotHandler = null
-                closedHandler = null
-                connectionClosedHandler = null
+                monitorHandlers = null
 
                 val connection = hubConnection ?: return@withLock
                 stopping = true
@@ -287,18 +294,18 @@ class ScanJobMonitorRepository(
 
         connection.on(
             "ScanJobMonitorSnapshot",
-            { snapshot: ScanJobMonitorSnapshot -> snapshotHandler?.invoke(snapshot) },
+            { snapshot: ScanJobMonitorSnapshot -> monitorHandlers?.snapshot?.invoke(snapshot) },
             ScanJobMonitorSnapshot::class.java
         )
         connection.on(
             "ScanJobMonitorClosed",
-            { scanJobId: Int, status: Int -> closedHandler?.invoke(scanJobId, status) },
+            { scanJobId: Int, status: Int -> monitorHandlers?.closed?.invoke(scanJobId, status) },
             Int::class.javaObjectType,
             Int::class.javaObjectType
         )
         connection.onClosed { exception ->
             if (!stopping) {
-                connectionClosedHandler?.invoke(exception)
+                monitorHandlers?.connectionClosed?.invoke(exception)
             }
         }
 
@@ -328,6 +335,7 @@ class ScanJobMonitorRepository(
 }
 
 private const val TAG = "ScanJobMonitorRepo"
+private const val HUB_OBSERVE_TIMEOUT_SECONDS = 15L
 private const val HUB_START_TIMEOUT_SECONDS = 10L
 private const val HUB_STOP_TIMEOUT_SECONDS = 5L
 

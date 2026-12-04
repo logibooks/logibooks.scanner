@@ -37,7 +37,8 @@ data class ScanJob(
     val status: String,
     val type: String,
     val registerType: Int = 0,
-    val stickerTemplate: String? = null
+    val stickerTemplate: String? = null,
+    val operation: Int = 0
 )
 
 /** Register type ids used by scanner-only feature gates. */
@@ -59,7 +60,10 @@ object ScanJobMonitorAreas {
     const val BOX = 1
     const val UNASSIGNED = 2
     const val NOT_IN_REGISTER = 3
+    const val LOOKUP = 4
 }
+
+const val SCAN_JOB_OPERATION_LOOKUP = 30
 
 object ScanJobMonitorTargetKinds {
     const val NONE = 0
@@ -201,7 +205,27 @@ data class ScanJobMonitorSnapshot(
     var lookupFoundCount: Int? = null,
     var lookupNotFoundCount: Int? = null,
     var boxes: List<ScanJobMonitorBox> = emptyList(),
-    var box: ScanJobMonitorBox? = null
+    var box: ScanJobMonitorBox? = null,
+    var lookupPage: ScanJobLookupPage? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ScanJobLookupPage(
+    val page: Int,
+    val totalCount: Int,
+    val items: List<ScanJobLookupParcel>,
+    val followedParcelId: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ScanJobLookupParcel(
+    val parcel: ScanJobMonitorParcel,
+    val found: Boolean? = null,
+    val boxNumber: String? = null,
+    val boxId: Int? = null,
+    val boxStickerScanned: Boolean = false,
+    val boxFoundCount: Int = 0,
+    val boxTargetCount: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
