@@ -12,20 +12,20 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-sealed class KgtStickerPrintResult {
-    object Success : KgtStickerPrintResult()
-    object MissingPrinter : KgtStickerPrintResult()
-    object PermissionMissing : KgtStickerPrintResult()
-    data class PrinterNotFound(val address: String) : KgtStickerPrintResult()
+sealed class StickerPrintResult {
+    object Success : StickerPrintResult()
+    object MissingPrinter : StickerPrintResult()
+    object PermissionMissing : StickerPrintResult()
+    data class PrinterNotFound(val address: String) : StickerPrintResult()
     data class InvalidSticker(
         val message: String,
         val contentOverflow: Boolean = false
-    ) : KgtStickerPrintResult()
-    data class Failed(val message: String?, val cause: Exception) : KgtStickerPrintResult()
+    ) : StickerPrintResult()
+    data class Failed(val message: String?, val cause: Exception) : StickerPrintResult()
 }
 
-internal class KgtStickerPrintService(
-    private val renderer: TscStickerRenderer,
+internal class StickerPrintService(
+    private val renderer: PrinterTestPageRenderer,
     private val client: StickerPrinterClient,
     private val tajikistanRenderer: TajikistanExportStickerRenderer = TajikistanExportStickerRenderer(),
     private val parcelStickerRenderer: ParcelStickerRenderer = ParcelStickerRenderer()
@@ -33,12 +33,6 @@ internal class KgtStickerPrintService(
     private val mutex = Mutex()
 
     suspend fun listBondedPrinters(): List<BluetoothPrinterDevice> = client.listBondedPrinters()
-
-    suspend fun print(address: String?, code: String): KgtStickerPrintResult {
-        return printRendered(address) {
-            renderer.render(code)
-        }
-    }
 
     suspend fun printTestPage(address: String, title: String): PrinterTestReport {
         val timing = PrinterTestTiming()
@@ -66,13 +60,13 @@ internal class KgtStickerPrintService(
     suspend fun printTajikistanExportSticker(
         address: String?,
         sticker: TajikistanExportSticker
-    ): KgtStickerPrintResult {
+    ): StickerPrintResult {
         return printRendered(address) {
             tajikistanRenderer.render(sticker)
         }
     }
 
-    suspend fun printParcelSticker(address: String?, sticker: ParcelSticker): KgtStickerPrintResult {
+    suspend fun printParcelSticker(address: String?, sticker: ParcelSticker): StickerPrintResult {
         return printRendered(address) {
             parcelStickerRenderer.render(sticker)
         }
@@ -82,19 +76,19 @@ internal class KgtStickerPrintService(
         address: String?,
         template: String,
         loadLabel: suspend () -> LabelPrintPayload
-    ): KgtStickerPrintResult = printRendered(address) {
+    ): StickerPrintResult = printRendered(address) {
         loadLabel().decodeTspl(template)
     }
 
-    suspend fun printTajikistanInvoice(address: String, payload: ByteArray): KgtStickerPrintResult =
+    suspend fun printTajikistanInvoice(address: String, payload: ByteArray): StickerPrintResult =
         printRendered(address) { payload }
 
     private suspend fun printRendered(
         address: String?,
         renderPayload: suspend () -> ByteArray
-    ): KgtStickerPrintResult {
+    ): StickerPrintResult {
         if (address.isNullOrBlank()) {
-            return KgtStickerPrintResult.MissingPrinter
+            return StickerPrintResult.MissingPrinter
         }
 
         val send = client.preparePrint(address)
@@ -103,19 +97,19 @@ internal class KgtStickerPrintService(
                 val payload = renderPayload()
                 currentCoroutineContext().ensureActive()
                 send(payload)
-                KgtStickerPrintResult.Success
+                StickerPrintResult.Success
             } catch (ex: CancellationException) {
                 throw ex
             } catch (_: PrinterPermissionMissingException) {
-                KgtStickerPrintResult.PermissionMissing
+                StickerPrintResult.PermissionMissing
             } catch (ex: PrinterNotFoundException) {
-                KgtStickerPrintResult.PrinterNotFound(ex.address)
+                StickerPrintResult.PrinterNotFound(ex.address)
             } catch (ex: TajikistanStickerOverflowException) {
-                KgtStickerPrintResult.InvalidSticker(ex.message.orEmpty(), contentOverflow = true)
+                StickerPrintResult.InvalidSticker(ex.message.orEmpty(), contentOverflow = true)
             } catch (ex: IllegalArgumentException) {
-                KgtStickerPrintResult.InvalidSticker(ex.message.orEmpty())
+                StickerPrintResult.InvalidSticker(ex.message.orEmpty())
             } catch (ex: Exception) {
-                KgtStickerPrintResult.Failed(ex.message, ex)
+                StickerPrintResult.Failed(ex.message, ex)
             }
         }
     }

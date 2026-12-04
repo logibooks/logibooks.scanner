@@ -42,7 +42,6 @@ import consulting.sw.logiscanner.ui.SelectionPrintKey
 import consulting.sw.logiscanner.ui.SettingsScreen
 import consulting.sw.logiscanner.ui.hasSelectedPrinter
 import consulting.sw.logiscanner.ui.hidScannerInputEnabled
-import consulting.sw.logiscanner.ui.relabelingModeAvailable
 import consulting.sw.logiscanner.ui.scanReceiverEnabled
 import consulting.sw.logiscanner.ui.theme.LogiScannerTheme
 import java.util.Locale
@@ -146,8 +145,6 @@ class MainActivity : ComponentActivity() {
                                 externalScannerEnabled = state.externalScannerEnabled,
                                 printerBluetoothAddress = state.printerBluetoothAddress,
                                 bondedPrinters = state.bondedPrinters,
-                                kgtVoiceEnabled = state.kgtVoiceEnabled,
-                                relabelingSubmode = state.relabelingSubmode,
                                 printerLoading = state.printerLoading || state.printerTestRunning,
                                 printerMessage = state.printerMessage
                                     ?.takeUnless { it == R.string.printer_printed }
@@ -159,8 +156,6 @@ class MainActivity : ComponentActivity() {
                                 voiceTestFailed = state.voiceTestFailed,
                                 onExternalScannerEnabledChange = vm::setExternalScannerEnabled,
                                 onPrinterSelected = vm::setPrinterBluetoothAddress,
-                                onKgtVoiceEnabledChange = vm::setKgtVoiceEnabled,
-                                onRelabelingSubmodeChange = vm::setRelabelingSubmode,
                                 onRefreshPrinters = {
                                     runPrinterAction {
                                         vm.refreshPrinters()
@@ -223,7 +218,6 @@ class MainActivity : ComponentActivity() {
                                 lastLookupBox = state.lastLookupBox,
                                 lastSelectedParcels = state.lastSelectedParcels,
                                 parcelSelectionActive = state.parcelSelection != null,
-                                lastExtId = state.lastExtId,
                                 lastTajikistanExportSticker = state.lastTajikistanExportSticker,
                                 lastScanTime = state.lastScanTime,
                                 externalScannerEnabled = state.externalScannerEnabled,
@@ -237,13 +231,7 @@ class MainActivity : ComponentActivity() {
                                 monitorError = state.monitorError,
                                 monitorUpdateError = state.monitorConnectionError ?: state.monitorPageError,
                                 monitorAutoFollow = state.monitorAutoFollow,
-                                bulkyItemsMode = state.bulkyItemsMode,
-                                kgtAutoPrintEnabled = state.printerAutoPrintEnabled,
-                                relabelingModeAvailable = relabelingModeAvailable(
-                                    state.selectedScanJob,
-                                    state.relabelingSubmode,
-                                    printerSelected
-                                ),
+                                relabelingEnabled = state.relabelingEnabled,
                                 printerSelected = printerSelected,
                                 printerLoading = state.printerLoading || state.selectionPrinterLoading,
                                 printerMessage = state.printerMessage?.let { stringResource(it) },
@@ -263,22 +251,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleMonitorView = vm::toggleMonitorView,
                                 onRetryMonitor = vm::retryMonitor,
                                 onToggleMonitorAutoFollow = vm::toggleMonitorAutoFollow,
-                                onToggleBulkyItemsMode = vm::toggleBulkyItemsMode,
-                                onKgtAutoPrintEnabledChange = { enabled ->
-                                    if (enabled) {
-                                        runPrinterAction {
-                                            vm.setPrinterAutoPrintEnabled(true)
-                                            vm.refreshPrinters()
-                                        }
-                                    } else {
-                                        vm.setPrinterAutoPrintEnabled(false)
-                                    }
-                                },
-                                onPrintKgtSticker = { code ->
-                                    runPrinterAction {
-                                        vm.printKgtSticker(code)
-                                    }
-                                },
+                                onRelabelingEnabledChange = vm::setRelabelingEnabled,
                                 onPrintParcelSticker = { sticker ->
                                     runPrinterAction {
                                         vm.printParcelSticker(sticker)

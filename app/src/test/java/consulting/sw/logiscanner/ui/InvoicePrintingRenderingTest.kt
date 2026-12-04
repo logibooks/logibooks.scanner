@@ -5,7 +5,6 @@
 package consulting.sw.logiscanner.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -26,52 +25,6 @@ import org.robolectric.annotation.Config
 class InvoicePrintingRenderingTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun monitorOffersAutoPrintInBothModes() {
-        val tajikistanJob = mutableStateOf(false)
-        val printerSelected = mutableStateOf(false)
-        val relabelingOn = mutableStateOf(false)
-        val kgtAutoPrint = mutableStateOf(false)
-        compose.setContent {
-            MaterialTheme {
-                Row {
-                    MonitorRelabelingControls(
-                        isTajikistanInvoiceJob = tajikistanJob.value,
-                        relabelingOn = relabelingOn.value,
-                        relabelingAvailable = true,
-                        kgtAutoPrintEnabled = kgtAutoPrint.value,
-                        printerSelected = printerSelected.value,
-                        onToggleRelabeling = { relabelingOn.value = !relabelingOn.value },
-                        onKgtAutoPrintEnabledChange = { kgtAutoPrint.value = it }
-                    )
-                }
-            }
-        }
-
-        val relabelingOff = compose.onNodeWithContentDescription("Relabeling is off. Tap to turn on")
-        val relabelingEnabled = compose.onNodeWithContentDescription("Relabeling is on. Tap to turn off")
-        val kgtPrint = compose.onNodeWithContentDescription("Automatically print sticker")
-        val tjPrint = compose.onNodeWithContentDescription("TJ invoice auto-print")
-
-        tjPrint.assertDoesNotExist()
-        kgtPrint.assertIsOff().assertIsNotEnabled()
-        relabelingOff.assertIsEnabled().performClick()
-        relabelingEnabled.assertExists()
-        compose.runOnIdle { printerSelected.value = true }
-        kgtPrint.assertIsOff().assertIsEnabled().performClick()
-        kgtPrint.assertIsOn()
-        relabelingEnabled.performClick()
-        relabelingOff.assertExists()
-        kgtPrint.assertIsOn()
-
-        compose.runOnIdle { tajikistanJob.value = true }
-        relabelingOff.assertDoesNotExist()
-        kgtPrint.assertDoesNotExist()
-        tjPrint.assertIsOff().performClick()
-        tjPrint.assertIsOn().performClick()
-        tjPrint.assertIsOff()
-        assertTrue(kgtAutoPrint.value)
-    }
-
     @Test fun invoicePrintsFromParcelDataWithoutAScan() {
         val payload = "PRINT 1,1\r\n".toByteArray()
         val parcel = mutableStateOf(ScanJobMonitorParcel(
@@ -90,15 +43,15 @@ class InvoicePrintingRenderingTest {
                     LocalScanResult(
                         lastCode = null, lastParcelCount = null, lastBoxCount = null,
                         lastScanSource = null,
-                        lastItemNumbers = emptyList(), lastExtData = null, lastExtId = null,
+                        lastItemNumbers = emptyList(), lastExtData = null,
                         lastTajikistanExportSticker = null, lastScanTime = null,
-                        printerSelected = printerSelected.value, printerLoading = busy.value, onPrintKgtSticker = {},
+                        printerSelected = printerSelected.value, printerLoading = busy.value,
                         snapshot = null, detailSnapshot = null, onPrintMonitorSticker = { _, _ -> }
                     )
                     MonitorParcelRow(
                         parcel = parcel.value, registerType = RegisterTypes.WBR_N, weightCorrection = null,
                         expanded = true, highlighted = false, printerSelected = printerSelected.value,
-                        printerLoading = busy.value, onPrintKgtSticker = {},
+                        printerLoading = busy.value,
                         onPrintParcelSticker = { printedLabel = it },
                         tajikistanInvoiceJobId = jobId.value,
                         loadTajikistanInvoice = { scanJobId, parcelId ->

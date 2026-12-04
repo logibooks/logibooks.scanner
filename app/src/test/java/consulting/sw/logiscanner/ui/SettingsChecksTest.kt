@@ -26,9 +26,9 @@ import consulting.sw.logiscanner.BuildConfig
 import consulting.sw.logiscanner.MainActivity
 import consulting.sw.logiscanner.R
 import consulting.sw.logiscanner.printer.BluetoothPrinterDevice
-import consulting.sw.logiscanner.printer.KgtStickerPrintService
+import consulting.sw.logiscanner.printer.StickerPrintService
 import consulting.sw.logiscanner.printer.StickerPrinterClient
-import consulting.sw.logiscanner.printer.TscStickerRenderer
+import consulting.sw.logiscanner.printer.PrinterTestPageRenderer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -76,7 +76,7 @@ class SettingsChecksTest {
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_SCAN
             )
-            ReflectionHelpers.setField(vm, "stickerPrintService", KgtStickerPrintService(TscStickerRenderer(), client))
+            ReflectionHelpers.setField(vm, "stickerPrintService", StickerPrintService(PrinterTestPageRenderer(), client))
             state.value = state.value.copy(printerMessage = R.string.printer_printed)
             vm.requestPrinterTest(hasPermission = true)
         }
@@ -150,14 +150,8 @@ class SettingsChecksTest {
         assertTrue(printButtonBounds.right <= voiceButtonBounds.left)
         assertTrue(voiceButtonBounds.bottom <= printerBounds.top)
 
-        val kgt = compose.onNodeWithText("КГТ").performScrollTo().assertIsDisplayed().assertIsSelected()
-        val voiceSetting = compose.onNodeWithText("С голосом").assertIsDisplayed().assertIsOff()
-        val kgtBounds = kgt.fetchSemanticsNode().boundsInRoot
-        val voiceBounds = voiceSetting.fetchSemanticsNode().boundsInRoot
-        assertEquals(kgtBounds.center.y, voiceBounds.center.y, 1f)
-        assertTrue(kgtBounds.right <= voiceBounds.left)
-        compose.onNodeWithText("Только КГТ").assertDoesNotExist()
-        compose.onNodeWithText("Настройки режима КГТ").assertDoesNotExist()
+        compose.onNodeWithText("КГТ").assertDoesNotExist()
+        compose.onNodeWithText("Режим маркировки").assertDoesNotExist()
 
         voiceButton.performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { it() }
         voiceError.performScrollTo().assertIsDisplayed()
@@ -175,7 +169,6 @@ class SettingsChecksTest {
         voiceButton.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
         voiceError.assertDoesNotExist()
         compose.runOnIdle {
-            assertEquals(false, vm.state.value.kgtVoiceEnabled)
             assertEquals(
                 listOf(
                     Triple("Logibooks Scanner ${BuildConfig.VERSION_NAME}", Locale.ENGLISH, TextToSpeech.QUEUE_FLUSH),
@@ -202,7 +195,7 @@ class SettingsChecksTest {
     private fun openSettings(): MainViewModel = compose.runOnIdle {
         val vm = ViewModelProvider(compose.activity)[MainViewModel::class.java]
         val state = ReflectionHelpers.getField<MutableStateFlow<MainState>>(vm, "_state")
-        state.value = state.value.copy(isLoggedIn = true, printerBluetoothAddress = null, kgtVoiceEnabled = false)
+        state.value = state.value.copy(isLoggedIn = true, printerBluetoothAddress = null)
         vm.openSettings()
         vm
     }

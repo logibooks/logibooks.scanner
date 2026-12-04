@@ -23,7 +23,6 @@ This file is a part of LogiScanner application
     <string name="settings_back">Назад</string>
     <string name="settings_checks_title">Проверки</string>
     <string name="settings_printer_title">Принтер</string>
-    <string name="settings_relabeling_mode_title">Режим маркировки</string>
     <string name="settings_hid_title">Внешний сканер</string>
 
     <string name="select_scan_job">Выберите задание</string>
@@ -57,16 +56,8 @@ This file is a part of LogiScanner application
     <string name="monitor_lookup_page">%1$d / %2$d</string>
     <string name="monitor_lookup_previous_page">Предыдущая страница</string>
     <string name="monitor_lookup_next_page">Следующая страница</string>
-    <string name="bulky_items_mode_enable">Режим КГТ выключен. Нажмите, чтобы включить</string>
-    <string name="bulky_items_mode_disable">Режим КГТ включен. Нажмите, чтобы выключить</string>
     <string name="relabeling_mode_enable">Перемаркировка выключена. Нажмите, чтобы включить</string>
     <string name="relabeling_mode_disable">Перемаркировка включена. Нажмите, чтобы выключить</string>
-    <string name="tj_auto_print">Автопечать накладной ТЖ</string>
-    <string name="relabeling_mode_full">Полная</string>
-    <string name="relabeling_mode_kgt_only">КГТ</string>
-    <string name="bulky_items_number_speech">Номер КГТ: %1$s</string>
-    <string name="kgt_auto_print_sticker">Автоматическая печать стикера</string>
-    <string name="kgt_voice_enabled_label">С голосом</string>
     <string name="printer_select">Выбрать принтер</string>
     <string name="printer_none">Без принтера</string>
     <string name="printer_select_required">Выберите принтер перед печатью</string>
@@ -168,7 +159,6 @@ This file is a part of LogiScanner application
     <string name="monitor_parcel_scanned_sticker">Отсканированный стикер</string>
     <string name="monitor_parcel_scanned_user">Сканировал</string>
     <string name="monitor_parcel_scanned_time">Время</string>
-    <string name="monitor_parcel_ext_id">Номер КГТ</string>
     <string name="monitor_parcel_shk">ШК</string>
     <string name="monitor_parcel_wb_sticker">Стикер WB</string>
     <string name="monitor_parcel_seller_sticker">Стикер продавца</string>

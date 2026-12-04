@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,8 +31,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import consulting.sw.logiscanner.R
 import consulting.sw.logiscanner.printer.BluetoothPrinterDevice
 import consulting.sw.logiscanner.printer.PrinterTestReport
-import consulting.sw.logiscanner.store.RelabelingSubmode
 
 @Composable
 internal fun SettingsScreen(
@@ -58,8 +54,6 @@ internal fun SettingsScreen(
     externalScannerEnabled: Boolean,
     printerBluetoothAddress: String?,
     bondedPrinters: List<BluetoothPrinterDevice>,
-    kgtVoiceEnabled: Boolean,
-    relabelingSubmode: RelabelingSubmode,
     printerLoading: Boolean,
     printerMessage: String?,
     printerError: String?,
@@ -69,8 +63,6 @@ internal fun SettingsScreen(
     voiceTestFailed: Boolean,
     onExternalScannerEnabledChange: (Boolean) -> Unit,
     onPrinterSelected: (String?) -> Unit,
-    onKgtVoiceEnabledChange: (Boolean) -> Unit,
-    onRelabelingSubmodeChange: (RelabelingSubmode) -> Unit,
     onRefreshPrinters: () -> Unit,
     onTestPrinter: () -> Unit,
     onTestVoice: () -> Unit,
@@ -163,45 +155,6 @@ internal fun SettingsScreen(
                     onPrinterSelected = onPrinterSelected,
                     onRefreshPrinters = onRefreshPrinters
                 )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    stringResource(R.string.settings_relabeling_mode_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                SettingsRadioRow(
-                    selected = relabelingSubmode == RelabelingSubmode.FULL,
-                    label = stringResource(R.string.relabeling_mode_full),
-                    enabled = printerSelected,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onRelabelingSubmodeChange(RelabelingSubmode.FULL) }
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SettingsRadioRow(
-                        selected = relabelingSubmode == RelabelingSubmode.KGT,
-                        label = stringResource(R.string.relabeling_mode_kgt_only),
-                        enabled = true,
-                        onClick = { onRelabelingSubmodeChange(RelabelingSubmode.KGT) }
-                    )
-                    SettingsCheckboxRow(
-                        checked = kgtVoiceEnabled,
-                        label = stringResource(R.string.kgt_voice_enabled_label),
-                        modifier = Modifier.weight(1f),
-                        onCheckedChange = onKgtVoiceEnabledChange
-                    )
-                }
             }
         }
 
@@ -380,43 +333,6 @@ private fun SettingsCheckboxRow(
             style = MaterialTheme.typography.bodyMedium,
             color = contentColor,
             modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun SettingsRadioRow(
-    selected: Boolean,
-    label: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val contentColor = settingsRowContentColor(enabled)
-
-    Row(
-        modifier = modifier.selectable(
-            selected = selected,
-            enabled = enabled,
-            role = Role.RadioButton,
-            onClick = onClick
-        ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        RadioButton(
-            selected = selected,
-            enabled = enabled,
-            onClick = null,
-            colors = RadioButtonDefaults.colors(
-                disabledSelectedColor = contentColor,
-                disabledUnselectedColor = contentColor
-            )
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = contentColor
         )
     }
 }

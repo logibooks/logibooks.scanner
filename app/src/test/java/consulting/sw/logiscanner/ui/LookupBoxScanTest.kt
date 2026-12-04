@@ -25,7 +25,7 @@ class LookupBoxScanTest {
             lastCode = "BOX-7", lastParcelCount = result.parcelCount,
             lastBoxCount = result.boxCount, lastScanSource = result.scanSource,
             lastItemNumbers = result.itemNumbers, lastExtData = result.extData,
-            lastExtId = null, lastScanTime = null
+            lastScanTime = null
         )!!
         assertEquals(LocalScanResultNumberKind.BOX, display.numberKind)
         assertEquals(1, display.boxCount)
