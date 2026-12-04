@@ -18,6 +18,26 @@ import org.junit.Test
 class ScanJobMonitorModelsTest {
 
     @Test
+    fun lookupPageDecodesTargetStatusIndependentlyOfStickerAndBoxStatus() {
+        val adapter = Moshi.Builder().build().adapter(ScanJobMonitorSnapshot::class.java)
+        val snapshot = adapter.fromJson("""
+            {"area":4,"lookupPage":{"page":2,"totalCount":51,"followedParcelId":52,"items":[
+                {"parcel":{"parcelId":51,"stickerScanned":true},"found":null,"boxNumber":"017",
+                 "boxStickerScanned":true,"boxFoundCount":0,"boxTargetCount":1},
+                {"parcel":{"parcelId":52},"found":true}]}}
+        """)!!
+        val page = snapshot.lookupPage!!
+        assertEquals(ScanJobMonitorAreas.LOOKUP, snapshot.area)
+        assertEquals(2, page.page)
+        assertEquals(51, page.totalCount)
+        assertEquals(52, page.followedParcelId)
+        assertEquals(null, page.items[0].found)
+        assertTrue(page.items[0].boxStickerScanned)
+        assertEquals(null, page.items[0].boxId)
+        assertEquals(true, page.items[1].found)
+    }
+
+    @Test
     fun lookupProgressDistinguishesZeroFromLegacyPayload() {
         val adapter = Moshi.Builder().build().adapter(ScanJobMonitorSnapshot::class.java)
         val complete = adapter.fromJson("""
@@ -136,7 +156,8 @@ class ScanJobMonitorModelsTest {
               "type": "Scan",
               "registerId": 44,
               "registerType": 2,
-              "stickerTemplate": "TJ_EXPORT"
+              "stickerTemplate": "TJ_EXPORT",
+              "operation": 30
             }
         """.trimIndent()
 
@@ -146,6 +167,7 @@ class ScanJobMonitorModelsTest {
         assertNotNull(job)
         assertEquals(RegisterTypes.WBR, job!!.registerType)
         assertEquals(StickerTemplates.TAJIKISTAN_EXPORT, job.stickerTemplate)
+        assertEquals(SCAN_JOB_OPERATION_LOOKUP, job.operation)
     }
 
     @Test

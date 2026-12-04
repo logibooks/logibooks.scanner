@@ -32,7 +32,10 @@ interface ApiService {
         @Path("id") id: Int,
         @Query("area") area: Int,
         @Query("boxId") boxId: Int? = null,
-        @Query("bucketIndex") bucketIndex: Int? = null
+        @Query("bucketIndex") bucketIndex: Int? = null,
+        @Query("page") page: Int? = null,
+        @Query("pageSize") pageSize: Int? = null,
+        @Query("followParcelId") followParcelId: Int? = null
     ): ScanJobMonitorSnapshot
 
     @GET("ScanJobs/{id}/monitor/resolve")

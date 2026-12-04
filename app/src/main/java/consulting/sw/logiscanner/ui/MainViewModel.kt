@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.microsoft.signalr.HubException
 import consulting.sw.logiscanner.BuildConfig
 import consulting.sw.logiscanner.R
 import consulting.sw.logiscanner.net.BulkyItemsModes
@@ -43,6 +44,7 @@ import consulting.sw.logiscanner.store.SettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +63,9 @@ enum class ScanResultColor {
 
 private fun ScanResultItem.isLookupMatch(): Boolean =
     lookupOutcome == "confirmed" || lookupOutcome == "alreadyConfirmed"
+
+internal fun ScanResultItem.lookupFollowParcelId(): Int? =
+    followTarget.parcelId?.takeIf { it > 0 && isLookupMatch() }
 
 fun determineScanResultColor(result: ScanResultItem): ScanResultColor {
     return when {
@@ -92,11 +97,15 @@ internal data class MainState(
     val selectedScanJob: ScanJob? = null,
     val selectedScanJobTypeDisplay: String? = null,
     val monitorSnapshot: ScanJobMonitorSnapshot? = null,
+    val lookupMonitor: LookupMonitorState = LookupMonitorState(),
+    val monitorOverviewArea: Int = ScanJobMonitorAreas.BOXES,
     val monitorDetailSnapshot: ScanJobMonitorSnapshot? = null,
     val monitorSelectedScope: ScanJobMonitorScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES),
     val monitorLoading: Boolean = false,
     val monitorDetailLoading: Boolean = false,
     val monitorError: String? = null,
+    val monitorPageError: String? = null,
+    val monitorConnectionError: String? = null,
     val monitorAutoFollow: Boolean = true,
     val bulkyItemsMode: Int = BulkyItemsModes.OFF,
     val printerAutoPrintEnabled: Boolean = false,
@@ -187,10 +196,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var colorResetJob: Job? = null
     private var monitorJob: Job? = null
     private var monitorDetailJob: Job? = null
+    private var lookupRefresh: Channel<Unit>? = null
+    private var lookupRequest = LookupMonitorRequest()
+    private var lookupFocusSequence = 0
     private var scanJobListMonitorJob: Job? = null
     private var scanJobListRefreshJob: Job? = null
     private var scanJobListMonitorVersion = 0
     private var monitorScopeVersion = 0
+    private var monitorNavigationVersion = 0
     private var scanSessionVersion = 0
     private val scanInput = ScanInputQueue<AcceptedScan>()
     private var selectionOptions: ScanProcessingOptions? = null
@@ -340,6 +353,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bluetoothPrinter.selectPrinter(null)
         monitorJob?.cancel()
         monitorDetailJob?.cancel()
+        clearLookupMonitor()
         scanJobListMonitorJob?.cancel()
         scanJobListRefreshJob?.cancel()
         if (::scanJobMonitorRepo.isInitialized) {
@@ -831,6 +845,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (jobChanged && job != null) {
                 resetScanSession()
                 cancelMonitorStickerPrint()
+                lookupRequest = LookupMonitorRequest()
             }
             val nextBulkyItemsMode = normalizeRelabelingMode(
                 job,
@@ -844,20 +859,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 null
             }
-            _state.update { 
+            val overviewArea = job?.initialMonitorArea() ?: ScanJobMonitorAreas.BOXES
+            _state.update {
                 it.copy(
-                    selectedScanJob = job, 
+                    selectedScanJob = job,
                     selectedScanJobTypeDisplay = typeDisplay,
-                    monitorSnapshot = if (job == null) null else it.monitorSnapshot,
-                    monitorDetailSnapshot = if (job == null) null else it.monitorDetailSnapshot,
-                    monitorSelectedScope = if (job == null) {
-                        ScanJobMonitorScope(ScanJobMonitorAreas.BOXES)
-                    } else {
-                        it.monitorSelectedScope
-                    },
-                    monitorLoading = if (job == null) false else it.monitorLoading,
-                    monitorDetailLoading = if (job == null) false else it.monitorDetailLoading,
-                    monitorError = if (job == null) null else it.monitorError,
+                    monitorSnapshot = null,
+                    lookupMonitor = LookupMonitorState(),
+                    monitorOverviewArea = overviewArea,
+                    monitorDetailSnapshot = null,
+                    monitorSelectedScope = ScanJobMonitorScope(overviewArea),
+                    monitorDetailLoading = false,
+                    monitorError = null,
                     bulkyItemsMode = nextBulkyItemsMode,
                     monitorJumpNumber = if (jobChanged) "" else it.monitorJumpNumber,
                     monitorJumpLoading = false,
@@ -878,7 +891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) 
             }
             if (job != null && ::scanJobMonitorRepo.isInitialized) {
-                startScanJobMonitor(job.id)
+                startScanJobMonitor(job.id, overviewArea, resetConnection = jobChanged)
             } else if (job == null) {
                 stopScanJobMonitor()
                 if (state.value.selectedScanJob == null) refreshScanJobsKeepingMessage()
@@ -887,25 +900,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openMonitorRegister() {
+        supersedeMonitorPosition()
+        showMonitorOverview()
+    }
+
+    private fun showMonitorOverview() {
         monitorDetailJob?.cancel()
         _state.update {
             it.copy(
-                monitorSelectedScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES),
+                monitorSelectedScope = ScanJobMonitorScope(it.monitorOverviewArea),
                 monitorDetailSnapshot = null,
                 monitorDetailLoading = false,
                 monitorError = null,
                 monitorHighlightedParcelId = null
             )
         }
+        lookupRefresh?.trySend(Unit)
     }
 
     fun openMonitorBox(box: ScanJobMonitorBox) {
         val scope = monitorScopeForBox(box) ?: return
+        supersedeMonitorPosition()
         loadMonitorDetail(scope, highlightedParcelId = null)
+    }
+
+    fun openLookupBox(boxId: Int) {
+        supersedeMonitorPosition(keepDisplayedLookupPage = true)
+        loadMonitorDetail(ScanJobMonitorScope(ScanJobMonitorAreas.BOX, boxId = boxId))
+    }
+
+    fun toggleMonitorView() {
+        val current = state.value
+        val job = current.selectedScanJob?.takeIf { it.supportsLookupMonitor() } ?: return
+        val nextArea = if (current.monitorOverviewArea == ScanJobMonitorAreas.LOOKUP) {
+            ScanJobMonitorAreas.BOXES
+        } else {
+            ScanJobMonitorAreas.LOOKUP
+        }
+        monitorDetailJob?.cancel()
+        supersedeMonitorPosition(keepDisplayedLookupPage = true)
+        _state.update {
+            it.copy(
+                monitorOverviewArea = nextArea,
+                monitorSelectedScope = ScanJobMonitorScope(nextArea),
+                monitorDetailSnapshot = null,
+                monitorDetailLoading = false,
+                monitorError = null,
+                monitorJumpLoading = false,
+                monitorHighlightedParcelId = null
+            )
+        }
+        startScanJobMonitor(job.id, nextArea)
+    }
+
+    fun retryMonitor() {
+        val current = state.value
+        val job = current.selectedScanJob ?: return
+        startScanJobMonitor(job.id, current.monitorOverviewArea)
+    }
+
+    fun changeLookupPage(page: Int) {
+        val current = state.value
+        val displayed = current.lookupMonitor.snapshot?.lookupPage ?: return
+        if (current.monitorSelectedScope.area != ScanJobMonitorAreas.LOOKUP ||
+            page !in 1..lookupMonitorPageCount(displayed.totalCount) || page == displayed.page
+        ) return
+        supersedeMonitorPosition()
+        lookupRequest = LookupMonitorRequest(page)
+        lookupRefresh?.trySend(Unit)
+    }
+
+    private fun cancelLookupFollow() {
+        if (lookupRequest.followParcelId != null) {
+            lookupRequest = LookupMonitorRequest(lookupRequest.page)
+            lookupRefresh?.trySend(Unit)
+        }
+        _state.update { it.copy(lookupMonitor = it.lookupMonitor.copy(focus = null)) }
+    }
+
+    private fun supersedeMonitorPosition(keepDisplayedLookupPage: Boolean = false) {
+        monitorNavigationVersion += 1
+        val displayedPage = state.value.lookupMonitor.snapshot?.lookupPage?.page
+        if (keepDisplayedLookupPage && displayedPage != null && lookupRequest.page != displayedPage) {
+            lookupRequest = LookupMonitorRequest(displayedPage)
+            lookupRefresh?.trySend(Unit)
+        }
+        cancelLookupFollow()
     }
 
     fun toggleMonitorAutoFollow() {
         _state.update { it.copy(monitorAutoFollow = !it.monitorAutoFollow) }
+        if (!state.value.monitorAutoFollow) supersedeMonitorPosition()
     }
 
     fun toggleBulkyItemsMode() {
@@ -936,10 +1021,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val monitorVersion = monitorScopeVersion
+        supersedeMonitorPosition(keepDisplayedLookupPage = true)
+        val navigationVersion = monitorNavigationVersion
         viewModelScope.launch {
             _state.update { it.copy(monitorJumpLoading = true, monitorError = null) }
             try {
                 val target = scanJobMonitorRepo.resolveTarget(jobId, number)
+                if (!isCurrentMonitor(jobId, monitorVersion) || navigationVersion != monitorNavigationVersion) return@launch
                 when (target.kind) {
                     ScanJobMonitorTargetKinds.BOX -> {
                         val boxId = target.boxId
@@ -978,12 +1067,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (ex is CancellationException) {
                     throw ex
                 }
+                if (!isCurrentMonitor(jobId, monitorVersion) || navigationVersion != monitorNavigationVersion) return@launch
                 Log.e(javaClass.simpleName, "Failed to resolve scan job monitor target", ex)
                 _state.update {
                     it.copy(monitorError = getApplication<Application>().getString(R.string.monitor_jump_error))
                 }
             } finally {
-                _state.update { it.copy(monitorJumpLoading = false) }
+                if (monitorVersion == monitorScopeVersion) {
+                    _state.update { it.copy(monitorJumpLoading = false) }
+                }
             }
         }
     }
@@ -999,79 +1091,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startScanJobMonitor(scanJobId: Int) {
-        monitorScopeVersion += 1
-        val version = monitorScopeVersion
+    private fun startScanJobMonitor(scanJobId: Int, area: Int, resetConnection: Boolean = false) {
+        val version = ++monitorScopeVersion
+        val session = scanSessionVersion
         monitorJob?.cancel()
-        monitorDetailJob?.cancel()
+        lookupRefresh?.cancel()
+        val refresh = if (area == ScanJobMonitorAreas.LOOKUP) Channel<Unit>(Channel.CONFLATED) else null
+        lookupRefresh = refresh
+        _state.update {
+            it.copy(
+                monitorLoading = true,
+                monitorPageError = null,
+                monitorConnectionError = null,
+                monitorJumpLoading = false
+            )
+        }
 
         monitorJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    monitorLoading = true,
-                    monitorDetailLoading = false,
-                    monitorSnapshot = null,
-                    monitorDetailSnapshot = null,
-                    monitorSelectedScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES),
-                    monitorError = null,
-                    monitorJumpLoading = false,
-                    monitorHighlightedParcelId = null
-                )
-            }
-
+            if (resetConnection) scanJobMonitorRepo.stop()
+            val scope = ScanJobMonitorScope(area)
+            readMonitorOverview(scanJobId, scope, version)
+            if (!isCurrentMonitor(scanJobId, version)) return@launch
             try {
-                scanJobMonitorRepo.stop()
-
-                val registerScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES)
-                val snapshot = scanJobMonitorRepo.loadSnapshot(scanJobId, registerScope)
-                applyMonitorSnapshot(snapshot, version)
-
-                if (snapshot.status == SCAN_JOB_STATUS_IN_PROGRESS) {
-                    scanJobMonitorRepo.observe(
-                        scanJobId = scanJobId,
-                        scope = registerScope,
-                        onSnapshot = { nextSnapshot ->
-                            viewModelScope.launch {
+                scanJobMonitorRepo.observe(
+                    scanJobId = scanJobId,
+                    scope = scope,
+                    onSnapshot = { nextSnapshot ->
+                        viewModelScope.launch snapshotUpdate@ {
+                            if (!isCurrentMonitor(scanJobId, version) ||
+                                nextSnapshot.scanJobId != scanJobId || nextSnapshot.area != area
+                            ) return@snapshotUpdate
+                            if (refresh == null) {
                                 applyMonitorSnapshot(nextSnapshot, version)
-                            }
-                        },
-                        onClosed = { closedScanJobId, status ->
-                            viewModelScope.launch {
-                                handleMonitorClosed(closedScanJobId, status, version)
-                            }
-                        },
-                        onConnectionClosed = { exception ->
-                            viewModelScope.launch {
-                                handleMonitorConnectionClosed(exception, version)
+                            } else {
+                                refresh.trySend(Unit)
                             }
                         }
-                    )
-
-                    if (version == monitorScopeVersion) {
-                        _state.update {
-                            it.copy(monitorError = null)
+                    },
+                    onClosed = { closedScanJobId, status ->
+                        viewModelScope.launch {
+                            handleMonitorClosed(closedScanJobId, status, session)
+                        }
+                    },
+                    onConnectionClosed = { exception ->
+                        viewModelScope.launch {
+                            handleMonitorConnectionClosed(exception, version)
                         }
                     }
-                } else if (version == monitorScopeVersion) {
-                    returnToScanJobSelectionForInactiveJob(snapshot.status)
-                }
+                )
             } catch (ex: Exception) {
-                if (ex is CancellationException) {
-                    throw ex
-                }
-                Log.e(javaClass.simpleName, "Failed to start scan job monitor", ex)
-                if (version == monitorScopeVersion) {
-                    _state.update {
-                        it.copy(
-                            monitorError = getApplication<Application>().getString(R.string.monitor_error_load)
-                        )
-                    }
-                }
+                if (ex is CancellationException) throw ex
+                if (!isCurrentMonitor(scanJobId, version)) return@launch
+                handleMonitorConnectionClosed(ex, version)
+                // A job can finish after the overview read but before Core accepts the subscription.
+                if (ex is HubException) readMonitorOverview(scanJobId, scope, version)
             } finally {
-                if (version == monitorScopeVersion) {
+                if (isCurrentMonitor(scanJobId, version)) {
                     _state.update { it.copy(monitorLoading = false) }
                 }
             }
+            if (refresh != null) {
+                while (refresh.receiveCatching().isSuccess && isCurrentMonitor(scanJobId, version)) {
+                    delay(LOOKUP_REFRESH_DEBOUNCE_MS)
+                    refresh.tryReceive()
+                    readMonitorOverview(scanJobId, scope, version)
+                }
+            }
+        }
+    }
+
+    private fun isCurrentMonitor(scanJobId: Int, version: Int): Boolean =
+        version == monitorScopeVersion && state.value.selectedScanJob?.id == scanJobId
+
+    private suspend fun readMonitorOverview(scanJobId: Int, scope: ScanJobMonitorScope, version: Int) {
+        val request = lookupRequest
+        val lookup = scope.area == ScanJobMonitorAreas.LOOKUP
+        try {
+            val snapshot = if (lookup) {
+                scanJobMonitorRepo.loadLookupPage(scanJobId, request.page, request.followParcelId)
+            } else {
+                scanJobMonitorRepo.loadSnapshot(scanJobId, scope)
+            }
+            if (!isCurrentMonitor(scanJobId, version)) return
+            check(snapshot.scanJobId == scanJobId && snapshot.area == scope.area)
+            if (snapshot.status != SCAN_JOB_STATUS_IN_PROGRESS) {
+                returnToScanJobSelectionForInactiveJob(snapshot.status)
+                return
+            }
+            if (lookup) applyLookupSnapshot(snapshot, request) else applyMonitorSnapshot(snapshot, version)
+        } catch (ex: Exception) {
+            if (ex is CancellationException) throw ex
+            if (!isCurrentMonitor(scanJobId, version) || (lookup && request !== lookupRequest)) return
+            Log.e(javaClass.simpleName, "Failed to load scan job monitor", ex)
+            _state.update {
+                it.copy(monitorPageError = getApplication<Application>().getString(R.string.monitor_error_load))
+            }
+        }
+    }
+
+    private fun applyLookupSnapshot(snapshot: ScanJobMonitorSnapshot, request: LookupMonitorRequest) {
+        if (request !== lookupRequest) return
+        val page = checkNotNull(snapshot.lookupPage)
+        lookupRequest = LookupMonitorRequest(page.page)
+        _state.update {
+            val monitor = it.lookupMonitor
+            val followed = page.followedParcelId?.takeIf { id ->
+                id == request.followParcelId && page.items.any { row -> row.parcel.parcelId == id }
+            }
+            val focus = when {
+                followed != null -> LookupMonitorFocus(followed, ++lookupFocusSequence)
+                page.page != monitor.snapshot?.lookupPage?.page -> null
+                else -> monitor.focus
+            }
+            it.copy(lookupMonitor = monitor.copy(snapshot = snapshot, focus = focus), monitorPageError = null)
         }
     }
 
@@ -1079,14 +1211,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         snapshot: ScanJobMonitorSnapshot,
         version: Int
     ) {
-        if (version != monitorScopeVersion || snapshot.scanJobId != state.value.selectedScanJob?.id) {
-            return
-        }
+        if (!isCurrentMonitor(snapshot.scanJobId, version)) return
 
         _state.update {
             it.copy(
                 monitorSnapshot = snapshot,
-                monitorError = null
+                monitorPageError = null
             )
         }
     }
@@ -1096,24 +1226,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val version = monitorScopeVersion
 
         if (scope.area == ScanJobMonitorAreas.BOXES) {
-            openMonitorRegister()
+            showMonitorOverview()
             return
         }
 
+        cancelLookupFollow()
         monitorDetailJob?.cancel()
-        monitorDetailJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    monitorSelectedScope = scope,
-                    monitorDetailLoading = true,
-                    monitorError = null,
-                    monitorHighlightedParcelId = highlightedParcelId
-                )
-            }
+        _state.update {
+            it.copy(
+                monitorSelectedScope = scope,
+                monitorDetailSnapshot = if (it.monitorSelectedScope == scope) it.monitorDetailSnapshot else null,
+                monitorDetailLoading = true,
+                monitorError = null,
+                monitorHighlightedParcelId = highlightedParcelId
+            )
+        }
 
+        monitorDetailJob = viewModelScope.launch {
             try {
                 val snapshot = scanJobMonitorRepo.loadSnapshot(jobId, scope)
-                if (version == monitorScopeVersion && jobId == state.value.selectedScanJob?.id) {
+                if (isCurrentMonitor(jobId, version) && state.value.monitorSelectedScope == scope) {
                     _state.update {
                         it.copy(
                             monitorDetailSnapshot = snapshot,
@@ -1128,7 +1260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw ex
                 }
                 Log.e(javaClass.simpleName, "Failed to load scan job monitor detail", ex)
-                if (version == monitorScopeVersion) {
+                if (isCurrentMonitor(jobId, version) && state.value.monitorSelectedScope == scope) {
                     _state.update {
                         it.copy(
                             monitorDetailLoading = false,
@@ -1146,16 +1278,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         monitorScopeVersion += 1
         monitorJob?.cancel()
         monitorDetailJob?.cancel()
+        clearLookupMonitor()
         _state.update {
             it.copy(
                 selectedScanJob = null,
                 selectedScanJobTypeDisplay = null,
                 monitorSnapshot = null,
+                lookupMonitor = LookupMonitorState(),
+                monitorOverviewArea = ScanJobMonitorAreas.BOXES,
                 monitorDetailSnapshot = null,
                 monitorSelectedScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES),
                 monitorLoading = false,
                 monitorDetailLoading = false,
                 monitorError = null,
+                monitorPageError = null,
+                monitorConnectionError = null,
                 monitorJumpLoading = false,
                 monitorHighlightedParcelId = null
             )
@@ -1165,8 +1302,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun handleMonitorClosed(scanJobId: Int, status: Int, version: Int) {
-        if (version != monitorScopeVersion || scanJobId != state.value.selectedScanJob?.id) {
+    private suspend fun handleMonitorClosed(scanJobId: Int, status: Int, session: Int) {
+        if (session != scanSessionVersion || scanJobId != state.value.selectedScanJob?.id) {
             return
         }
 
@@ -1182,16 +1319,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         monitorScopeVersion += 1
         monitorDetailJob?.cancel()
+        clearLookupMonitor()
         _state.update {
             it.copy(
                 selectedScanJob = null,
                 selectedScanJobTypeDisplay = null,
                 monitorSnapshot = null,
+                lookupMonitor = LookupMonitorState(),
+                monitorOverviewArea = ScanJobMonitorAreas.BOXES,
                 monitorDetailSnapshot = null,
                 monitorSelectedScope = ScanJobMonitorScope(ScanJobMonitorAreas.BOXES),
                 monitorLoading = false,
                 monitorDetailLoading = false,
                 monitorError = null,
+                monitorPageError = null,
+                monitorConnectionError = null,
                 monitorJumpNumber = "",
                 monitorJumpLoading = false,
                 monitorHighlightedParcelId = null,
@@ -1229,16 +1371,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleMonitorConnectionClosed(exception: Throwable?, version: Int) {
-        if (version != monitorScopeVersion || exception == null) {
-            return
-        }
+        if (version != monitorScopeVersion) return
 
         Log.e(javaClass.simpleName, "Scan job monitor connection closed", exception)
         _state.update {
             it.copy(
-                monitorError = getApplication<Application>().getString(R.string.monitor_error_connection)
+                monitorConnectionError = getApplication<Application>().getString(R.string.monitor_error_connection)
             )
         }
+    }
+
+    private fun clearLookupMonitor() {
+        lookupRefresh?.cancel()
+        lookupRefresh = null
+        lookupRequest = LookupMonitorRequest()
     }
 
     fun startScanning() {
@@ -1291,12 +1437,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val accepted = AcceptedScan(job, code, scanProcessingOptions(job))
+        if (job.supportsLookupMonitor()) supersedeMonitorPosition()
+        val accepted = AcceptedScan(job, code, scanProcessingOptions(job), monitorNavigationVersion)
         if (scanInput.begin(accepted)) processAcceptedScan(accepted)
     }
 
     private fun processAcceptedScan(accepted: AcceptedScan) {
-        val (job, code, options) = accepted
+        val (job, code, options, navigationVersion) = accepted
         val sessionVersion = scanSessionVersion
         reconnectPrinterIfNeeded()
         
@@ -1329,7 +1476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val offerMessage = result.extData.takeUnless { isLookup }
                     speakScanText(parcelSelectionSpeech(offerMessage, parcelSelectionPrompt()))
                 } else {
-                    applyScanResult(job, code, result, options)
+                    applyScanResult(job, code, result, options, navigationVersion)
                 }
             } catch (ex: Exception) {
                 if (sessionVersion != scanSessionVersion) return@launch
@@ -1398,7 +1545,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private data class AcceptedScan(val job: ScanJob, val code: String, val options: ScanProcessingOptions)
+    private data class AcceptedScan(
+        val job: ScanJob,
+        val code: String,
+        val options: ScanProcessingOptions,
+        val navigationVersion: Int
+    )
 
     private data class ScanProcessingOptions(
         val printerSelected: Boolean,
@@ -1425,6 +1577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         code: String,
         result: ScanResultItem,
         options: ScanProcessingOptions,
+        navigationVersion: Int,
         selectionResult: Boolean = false
     ): SelectionPrintWork? {
         val (printerSelected, submode, relabelingMode, voiceEnabled, bulkyItemsMode) = options
@@ -1472,7 +1625,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        followLocalScanResult(result)
+        if (!selectionResult || state.value.monitorSelectedScope.area != ScanJobMonitorAreas.LOOKUP) {
+            followLocalScanResult(result, !job.supportsLookupMonitor() || navigationVersion == monitorNavigationVersion)
+        }
 
         val kgt = kgtStickerCode(result.extId).takeIf {
             shouldAutoPrintKgtSticker(autoPrintEnabled, job, bulkyItemsMode, result, printerSelected)
@@ -1570,6 +1725,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val job = state.value.selectedScanJob ?: return
         if (!pending.canEdit) return
         val version = scanSessionVersion
+        val navigationVersion = monitorNavigationVersion
         _state.update { it.copy(parcelSelection = pending.copy(submitting = true), isBusy = true) }
         viewModelScope.launch {
             val result = try {
@@ -1593,7 +1749,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val choices = pending.selection.candidates.associateBy { it.parcelId }
             val printWork = mutableListOf<Pair<Int, SelectionPrintWork>>()
             val selected = ids.zip(items).map { (id, result) ->
-                applyScanResult(job, pending.code, result, options, selectionResult = true)
+                applyScanResult(job, pending.code, result, options, navigationVersion, selectionResult = true)
                     ?.let { printWork.add(id to it) }
                 SelectedParcelScan(id, choices[id]?.productName, result.lookupOutcome, result.extId,
                     result.exportSticker?.orderNumber, result.extData, result.hasIssues)
@@ -1614,6 +1770,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             finishParcelSelection(pending)
+            val followedParcelId = if (navigationVersion == monitorNavigationVersion) {
+                items.asReversed().firstNotNullOfOrNull { it.lookupFollowParcelId() }
+            } else {
+                null
+            }
+            refreshLookupAfterScan(followedParcelId)
             items.firstNotNullOfOrNull { item ->
                 item.extData?.takeIf { item.isLookupMatch() && it.isNotBlank() }
             }?.let(::speakScanText)
@@ -1738,15 +1900,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun followLocalScanResult(result: ScanResultItem) {
+    private fun followLocalScanResult(result: ScanResultItem, canPosition: Boolean) {
+        if (state.value.monitorSelectedScope.area == ScanJobMonitorAreas.LOOKUP) {
+            refreshLookupAfterScan(result.lookupFollowParcelId().takeIf { canPosition })
+            return
+        }
+        if (!canPosition) return
         when (val action = localScanFollowAction(state.value.monitorAutoFollow, result.followTarget)) {
             LocalScanFollowAction.None -> Unit
-            LocalScanFollowAction.OpenRegister -> openMonitorRegister()
+            LocalScanFollowAction.OpenRegister -> showMonitorOverview()
             is LocalScanFollowAction.OpenDetail -> loadMonitorDetail(
                 action.scope,
                 highlightedParcelId = action.highlightedParcelId
             )
         }
+    }
+
+    private fun refreshLookupAfterScan(followParcelId: Int?) {
+        val current = state.value
+        if (current.monitorSelectedScope.area != ScanJobMonitorAreas.LOOKUP) return
+        if (current.monitorAutoFollow && followParcelId != null) {
+            lookupRequest = LookupMonitorRequest(lookupRequest.page, followParcelId)
+        }
+        lookupRefresh?.trySend(Unit)
     }
 
     private suspend fun printKgtStickerInternal(code: String) {
@@ -1846,3 +2022,4 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 private const val SCAN_JOB_LIST_REFRESH_DEBOUNCE_MS = 300L
+private const val LOOKUP_REFRESH_DEBOUNCE_MS = 100L

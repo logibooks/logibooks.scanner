@@ -47,6 +47,16 @@ This file is a part of LogiScanner application
     <string name="count_result">Parcels found: %d</string>
 
     <string name="monitor_title">Scan job monitor</string>
+    <string name="monitor_lookup_title">Lookup monitor</string>
+    <string name="monitor_retry">Retry</string>
+    <string name="monitor_back_to_lookup">Back to lookup parcels</string>
+    <string name="monitor_lookup_parcel_found">Found</string>
+    <string name="monitor_lookup_without_box">No box</string>
+    <string name="monitor_lookup_box_progress">Found %1$d of %2$d</string>
+    <string name="monitor_lookup_empty">No parcels match the criteria</string>
+    <string name="monitor_lookup_page">%1$d / %2$d</string>
+    <string name="monitor_lookup_previous_page">Previous page</string>
+    <string name="monitor_lookup_next_page">Next page</string>
     <string name="bulky_items_mode_enable">BI mode is off. Tap to turn on</string>
     <string name="bulky_items_mode_disable">BI mode is on. Tap to turn off</string>
     <string name="relabeling_mode_enable">Relabeling is off. Tap to turn on</string>

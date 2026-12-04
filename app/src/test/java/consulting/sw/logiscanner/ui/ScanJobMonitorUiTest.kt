@@ -5,6 +5,7 @@
 package consulting.sw.logiscanner.ui
 
 import consulting.sw.logiscanner.R
+import consulting.sw.logiscanner.net.ScanJobLookupParcel
 import consulting.sw.logiscanner.net.ScanJobMonitorAreas
 import consulting.sw.logiscanner.net.ScanJobMonitorBox
 import consulting.sw.logiscanner.net.ScanJobMonitorFollowTarget
@@ -27,6 +28,25 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class ScanJobMonitorUiTest {
+
+    @Test
+    fun lookupBoxUsesTheWebMonitorsPartialProgressRule() {
+        val untouched = ScanJobLookupParcel(parcel = ScanJobMonitorParcel(), boxTargetCount = 2)
+
+        assertEquals(LookupBoxStatus.WAITING, untouched.lookupBoxStatus())
+        assertEquals(LookupBoxStatus.PARTIAL, untouched.copy(boxStickerScanned = true).lookupBoxStatus())
+        assertEquals(LookupBoxStatus.PARTIAL, untouched.copy(boxFoundCount = 1).lookupBoxStatus())
+        assertEquals(LookupBoxStatus.COMPLETE, untouched.copy(boxFoundCount = 2).lookupBoxStatus())
+        assertEquals(
+            LookupBoxStatus.COMPLETE,
+            untouched.copy(boxFoundCount = 2, boxStickerScanned = true).lookupBoxStatus()
+        )
+        assertEquals(LookupBoxStatus.WAITING, untouched.copy(boxTargetCount = 0).lookupBoxStatus())
+        assertEquals(
+            LookupBoxStatus.PARTIAL,
+            untouched.copy(boxTargetCount = 0, boxStickerScanned = true).lookupBoxStatus()
+        )
+    }
 
     @Test
     fun savedBoxStickerUsesCompanyIdAndServerCapabilities() {
